@@ -14,7 +14,7 @@
 import * as Notifications from 'expo-notifications';
 import * as Device from 'expo-device';
 import Constants from 'expo-constants';
-import { Platform } from 'react-native';
+import { Platform, Alert } from 'react-native';
 import { supabase } from '@/src/lib/supabase';
 
 const supabaseUrl = process.env.EXPO_PUBLIC_SUPABASE_URL;
@@ -41,8 +41,9 @@ export async function registerForPushNotificationsAsync(
   userId: string,
 ): Promise<string | null> {
   try {
-    console.log('[Notifications] Starting registration for user:', userId);
-    console.log('[Notifications] Supabase URL:', supabaseUrl);
+    const steps: string[] = [];
+    steps.push(`URL: ${supabaseUrl ?? 'MISSING'}`);
+    steps.push(`User: ${userId}`);
 
     // Android: create a notification channel so banners are visible.
     if (Platform.OS === 'android') {
@@ -59,98 +60,80 @@ export async function registerForPushNotificationsAsync(
       const { status } = await Notifications.requestPermissionsAsync();
       finalStatus = status;
     }
+    steps.push(`Permission: ${finalStatus}`);
     if (finalStatus !== 'granted') {
-      console.warn('[Notifications] Permission denied. Status:', finalStatus);
+      Alert.alert('Push Debug', steps.join('\n'));
       return null;
     }
-    console.log('[Notifications] Permission granted.');
 
     if (!Device.isDevice) {
-      console.log('[Notifications] Not a physical device — skipping push token.');
+      steps.push('Not a physical device');
+      Alert.alert('Push Debug', steps.join('\n'));
       return null;
     }
-    console.log('[Notifications] Physical device confirmed.');
+    steps.push('Physical device: yes');
 
     // Resolve EAS projectId.
     const projectId: string | undefined =
       Constants.expoConfig?.extra?.eas?.projectId ??
       Constants.easConfig?.projectId;
-
+    steps.push(`ProjectId: ${projectId ?? 'MISSING'}`);
     if (!projectId) {
-      console.warn('[Notifications] No EAS projectId. Skipping push token.');
+      Alert.alert('Push Debug', steps.join('\n'));
       return null;
     }
-    console.log('[Notifications] ProjectId:', projectId);
 
     // Verify we have a valid Supabase session before attempting the upsert.
-    console.log('[Notifications] Checking Supabase session...');
     const {
       data: { session },
       error: sessionError,
     } = await supabase.auth.getSession();
-    console.log('[Notifications] Session:', {
-      hasSession: !!session,
-      sessionUserId: session?.user?.id,
-      sessionError: sessionError?.message,
-      matchesTarget: session?.user?.id === userId,
-    });
+    steps.push(`Session: ${!!session} | userId: ${session?.user?.id ?? 'none'}`);
+    steps.push(`SessionError: ${sessionError?.message ?? 'none'}`);
+    steps.push(`Match: ${session?.user?.id === userId}`);
     if (sessionError || !session?.user) {
-      console.error('[Notifications] *** NO VALID SESSION — aborting push registration ***');
+      steps.push('*** NO VALID SESSION ***');
+      Alert.alert('Push Debug — FAILED', steps.join('\n'));
       return null;
     }
     if (session.user.id !== userId) {
-      console.error('[Notifications] *** SESSION USER MISMATCH — aborting ***');
+      steps.push('*** USER MISMATCH ***');
+      Alert.alert('Push Debug — FAILED', steps.join('\n'));
       return null;
     }
 
     // Fetch the Expo push token.
     let token: string;
     try {
-      console.log('[Notifications] Fetching Expo push token...');
       const tokenData = await Notifications.getExpoPushTokenAsync({ projectId });
       token = tokenData.data;
-      console.log('[Notifications] Push token:', token.substring(0, 40) + '...');
+      steps.push(`Token: ${token.substring(0, 30)}...`);
     } catch (tokenErr) {
-      console.error('[Notifications] *** getExpoPushTokenAsync FAILED ***', tokenErr);
+      steps.push(`*** TOKEN FETCH FAILED: ${tokenErr} ***`);
+      Alert.alert('Push Debug — FAILED', steps.join('\n'));
       return null;
     }
 
     // Upsert to push_tokens (RLS: auth.uid() must equal user_id).
-    try {
-      console.log('[Notifications] Upserting to push_tokens...');
-      const { data, error } = await supabase
-        .from('push_tokens')
-        .upsert(
-          { user_id: userId, token, platform: Platform.OS },
-          { onConflict: 'token' },
-        )
-        .select('id');
+    const { data, error } = await supabase
+      .from('push_tokens')
+      .upsert(
+        { user_id: userId, token, platform: Platform.OS },
+        { onConflict: 'token' },
+      )
+      .select('id');
 
-      if (error) {
-        console.error('[Notifications] *** UPSERT FAILED ***', {
-          code: error.code,
-          message: error.message,
-          details: error.details,
-          hint: error.hint,
-        });
-        if (
-          error.code === '42501' ||
-          error.message?.includes('row-level security') ||
-          error.message?.includes('JWT')
-        ) {
-          console.error('[Notifications] *** RLS VIOLATION — likely stale/wrong session ***');
-        }
-        return null;
-      }
-      console.log('[Notifications] ✅ Push token upserted. Row id:', data?.[0]?.id);
-    } catch (upsertErr) {
-      console.error('[Notifications] *** UPSERT THREW ***', upsertErr);
+    if (error) {
+      steps.push(`*** UPSERT FAILED: ${error.code} ${error.message} ***`);
+      Alert.alert('Push Debug — FAILED', steps.join('\n'));
       return null;
     }
+    steps.push(`✅ Upserted! Row: ${data?.[0]?.id}`);
+    Alert.alert('Push Debug — OK', steps.join('\n'));
 
     return token;
   } catch (err) {
-    console.error('[Notifications] registerForPushNotificationsAsync FATAL:', err);
+    Alert.alert('Push Debug — CRASH', String(err));
     return null;
   }
 }
