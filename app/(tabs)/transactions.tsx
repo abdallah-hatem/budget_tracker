@@ -93,13 +93,17 @@ export default function TransactionsScreen() {
   const [pickerOpen, setPickerOpen] = useState(false);
 
   // If the user tapped a category on the Dashboard, pre-select it here.
-  useEffect(() => {
-    const intent = consumeCategoryNavIntent();
-    if (intent) {
-      setView(intent.type);
-      setCategoryFilter(intent.categorySlug);
-    }
-  }, []);
+  // Use useFocusEffect (not useEffect) so it picks up new intents every time
+  // this tab is focused, not just on the first mount.
+  useFocusEffect(
+    useCallback(() => {
+      const intent = consumeCategoryNavIntent();
+      if (intent) {
+        setView(intent.type);
+        setCategoryFilter(intent.categorySlug);
+      }
+    }, []),
+  );
 
   // Switching expenses↔income clears the category chip (its options change).
   const changeView = useCallback((v: TxnType) => {
