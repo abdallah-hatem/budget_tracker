@@ -39,6 +39,7 @@ export async function registerForPushNotificationsAsync(
   userId: string,
 ): Promise<string | null> {
   try {
+    console.log('[Notifications] Starting registration for user:', userId);
     // Android: create a notification channel so banners are visible.
     if (Platform.OS === 'android') {
       await Notifications.setNotificationChannelAsync('default', {
@@ -56,9 +57,10 @@ export async function registerForPushNotificationsAsync(
       finalStatus = status;
     }
     if (finalStatus !== 'granted') {
-      console.log('[Notifications] Notification permission denied.');
+      console.log('[Notifications] Notification permission denied. Status:', finalStatus);
       return null;
     }
+    console.log('[Notifications] Permission granted.');
 
     // A real Expo PUSH token requires a physical device (+ EAS projectId). On the
     // simulator we stop here: permission is granted so notifications can show,
@@ -69,6 +71,7 @@ export async function registerForPushNotificationsAsync(
       );
       return null;
     }
+    console.log('[Notifications] Physical device confirmed.');
 
     // Resolve EAS projectId — required by getExpoPushTokenAsync in SDK 49+.
     // The user runs `eas init` to populate this; we guard gracefully if missing.
@@ -83,9 +86,11 @@ export async function registerForPushNotificationsAsync(
       );
       return null;
     }
+    console.log('[Notifications] ProjectId:', projectId);
 
     const tokenData = await Notifications.getExpoPushTokenAsync({ projectId });
     const token = tokenData.data;
+    console.log('[Notifications] Got push token:', token.substring(0, 30) + '...');
 
     // Persist to Supabase push_tokens table (RLS: user can only write their own row).
     const { error } = await supabase
@@ -96,8 +101,10 @@ export async function registerForPushNotificationsAsync(
       );
 
     if (error) {
-      console.warn('[Notifications] Failed to upsert push token:', error.message);
+      console.warn('[Notifications] Failed to upsert push token:', error.code, error.message, error.details);
       // Non-fatal — we still return the token so the caller is aware of it.
+    } else {
+      console.log('[Notifications] Push token upserted successfully.');
     }
 
     return token;

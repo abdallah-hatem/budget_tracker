@@ -272,10 +272,15 @@ export function useNotifications(): void {
   // Token registration — once per signed-in user
   // ------------------------------------------------------------------
   useEffect(() => {
+    console.log('[Notifications] Registration effect fired. user:', user?.id ?? 'null');
     if (!user) return;
-    if (registeredUserIdRef.current === user.id) return;
+    if (registeredUserIdRef.current === user.id) {
+      console.log('[Notifications] Already registered for user:', user.id);
+      return;
+    }
 
     registeredUserIdRef.current = user.id;
+    console.log('[Notifications] Registering push token for user:', user.id);
     void registerForPushNotificationsAsync(user.id);
     // Provision the SMS-ingest token into the Keychain for the App Intent.
     void ensureIngestToken();
