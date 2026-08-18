@@ -22,6 +22,7 @@ import { localDayKey } from '../../src/lib/day';
 import { useSession } from '../../src/features/auth/SessionProvider';
 import { monthRange, addMonth, currentMonthKey, type MonthKey } from '../../src/features/dashboard/monthRange';
 import { useMonthStart } from '../../src/features/dashboard/MonthStartProvider';
+import { consumeCategoryNavIntent } from '../../src/features/transactions/categoryNavIntent';
 import { t, isRTL } from '../../src/lib/i18n';
 import { Screen, Pill, EmptyState, TransactionRow, Money, PressableScale, ViewToggle, ListSkeleton } from '../../src/ui';
 import { TAB_BAR_CLEARANCE } from '../../src/ui/FloatingTabBar';
@@ -90,6 +91,15 @@ export default function TransactionsScreen() {
   const [view, setView] = useState<TxnType>('expense');
   const [editing, setEditing] = useState<Transaction | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
+
+  // If the user tapped a category on the Dashboard, pre-select it here.
+  useEffect(() => {
+    const intent = consumeCategoryNavIntent();
+    if (intent) {
+      setView(intent.type);
+      setCategoryFilter(intent.categorySlug);
+    }
+  }, []);
 
   // Switching expenses↔income clears the category chip (its options change).
   const changeView = useCallback((v: TxnType) => {

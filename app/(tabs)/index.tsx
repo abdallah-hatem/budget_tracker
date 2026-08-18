@@ -26,6 +26,7 @@ import { useSession } from '../../src/features/auth/SessionProvider';
 import { categoryLabel } from '../../src/features/transactions/display';
 import { categoryStyle } from '../../src/lib/categoryStyle';
 import { categoryBySlug } from '../../src/lib/categories';
+import { setCategoryNavIntent } from '../../src/features/transactions/categoryNavIntent';
 import { useHiddenCategories } from '../../src/features/categories/HiddenCategoriesProvider';
 import { useCategoriesVersion } from '../../src/features/categories/useCategoriesVersion';
 import { useAmountsHidden } from '../../src/features/privacy/useAmountsHidden';
@@ -382,6 +383,10 @@ export default function Dashboard() {
                       return (
                         <Pressable
                           key={row.slug}
+                          onPress={() => {
+                            setCategoryNavIntent(row.slug, view);
+                            router.navigate('/(tabs)/transactions');
+                          }}
                           onLongPress={() => confirmHide(row.slug, categoryLabel(row.slug, locale))}
                           delayLongPress={300}
                         >
