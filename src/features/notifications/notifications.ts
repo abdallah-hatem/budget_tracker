@@ -14,10 +14,8 @@
 import * as Notifications from 'expo-notifications';
 import * as Device from 'expo-device';
 import Constants from 'expo-constants';
-import { Platform, Alert } from 'react-native';
+import { Platform } from 'react-native';
 import { supabase } from '@/src/lib/supabase';
-
-const supabaseUrl = process.env.EXPO_PUBLIC_SUPABASE_URL;
 
 // ---------------------------------------------------------------------------
 // Foreground handler — set once at module load.
@@ -41,10 +39,6 @@ export async function registerForPushNotificationsAsync(
   userId: string,
 ): Promise<string | null> {
   try {
-    const steps: string[] = [];
-    steps.push(`URL: ${supabaseUrl ?? 'MISSING'}`);
-    steps.push(`User: ${userId}`);
-
     // Android: create a notification channel so banners are visible.
     if (Platform.OS === 'android') {
       await Notifications.setNotificationChannelAsync('default', {
@@ -53,87 +47,45 @@ export async function registerForPushNotificationsAsync(
       });
     }
 
-    // Request permission if not already granted.
+    // Request permission if not already granted. (Runs on the simulator too, so
+    // local notifications and `xcrun simctl push` can display and be tapped.)
     const { status: existingStatus } = await Notifications.getPermissionsAsync();
     let finalStatus = existingStatus;
     if (existingStatus !== 'granted') {
       const { status } = await Notifications.requestPermissionsAsync();
       finalStatus = status;
     }
-    steps.push(`Permission: ${finalStatus}`);
-    if (finalStatus !== 'granted') {
-      Alert.alert('Push Debug', steps.join('\n'));
-      return null;
-    }
+    if (finalStatus !== 'granted') return null;
 
-    if (!Device.isDevice) {
-      steps.push('Not a physical device');
-      Alert.alert('Push Debug', steps.join('\n'));
-      return null;
-    }
-    steps.push('Physical device: yes');
+    // A real Expo PUSH token requires a physical device (+ EAS projectId). On the
+    // simulator we stop here: permission is granted so notifications can show,
+    // but there is no push token to store.
+    if (!Device.isDevice) return null;
 
-    // Resolve EAS projectId.
+    // Resolve EAS projectId — required by getExpoPushTokenAsync in SDK 49+.
+    // The user runs `eas init` to populate this; we guard gracefully if missing.
     const projectId: string | undefined =
       Constants.expoConfig?.extra?.eas?.projectId ??
       Constants.easConfig?.projectId;
-    steps.push(`ProjectId: ${projectId ?? 'MISSING'}`);
-    if (!projectId) {
-      Alert.alert('Push Debug', steps.join('\n'));
-      return null;
-    }
+    if (!projectId) return null;
 
-    // Verify we have a valid Supabase session before attempting the upsert.
-    const {
-      data: { session },
-      error: sessionError,
-    } = await supabase.auth.getSession();
-    steps.push(`Session: ${!!session} | userId: ${session?.user?.id ?? 'none'}`);
-    steps.push(`SessionError: ${sessionError?.message ?? 'none'}`);
-    steps.push(`Match: ${session?.user?.id === userId}`);
-    if (sessionError || !session?.user) {
-      steps.push('*** NO VALID SESSION ***');
-      Alert.alert('Push Debug — FAILED', steps.join('\n'));
-      return null;
-    }
-    if (session.user.id !== userId) {
-      steps.push('*** USER MISMATCH ***');
-      Alert.alert('Push Debug — FAILED', steps.join('\n'));
-      return null;
-    }
+    const tokenData = await Notifications.getExpoPushTokenAsync({ projectId });
+    const token = tokenData.data;
 
-    // Fetch the Expo push token.
-    let token: string;
-    try {
-      const tokenData = await Notifications.getExpoPushTokenAsync({ projectId });
-      token = tokenData.data;
-      steps.push(`Token: ${token.substring(0, 30)}...`);
-    } catch (tokenErr) {
-      steps.push(`*** TOKEN FETCH FAILED: ${tokenErr} ***`);
-      Alert.alert('Push Debug — FAILED', steps.join('\n'));
-      return null;
-    }
-
-    // Upsert to push_tokens (RLS: auth.uid() must equal user_id).
-    const { data, error } = await supabase
+    // Persist to Supabase push_tokens table (RLS: user can only write their own row).
+    const { error } = await supabase
       .from('push_tokens')
       .upsert(
         { user_id: userId, token, platform: Platform.OS },
         { onConflict: 'token' },
-      )
-      .select('id');
+      );
 
     if (error) {
-      steps.push(`*** UPSERT FAILED: ${error.code} ${error.message} ***`);
-      Alert.alert('Push Debug — FAILED', steps.join('\n'));
-      return null;
+      // Non-fatal — we still return the token so the caller is aware of it.
     }
-    steps.push(`✅ Upserted! Row: ${data?.[0]?.id}`);
-    Alert.alert('Push Debug — OK', steps.join('\n'));
 
     return token;
-  } catch (err) {
-    Alert.alert('Push Debug — CRASH', String(err));
+  } catch {
     return null;
   }
 }
