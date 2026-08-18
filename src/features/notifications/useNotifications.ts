@@ -272,17 +272,40 @@ export function useNotifications(): void {
   // Token registration — once per signed-in user
   // ------------------------------------------------------------------
   useEffect(() => {
-    console.log('[Notifications] Registration effect fired. user:', user?.id ?? 'null');
-    if (!user) return;
-    if (registeredUserIdRef.current === user.id) {
-      console.log('[Notifications] Already registered for user:', user.id);
+    // Clear the guard on sign-out so the next sign-in re-registers.
+    if (!user) {
+      registeredUserIdRef.current = null;
       return;
     }
+    if (registeredUserIdRef.current === user.id) return;
 
     registeredUserIdRef.current = user.id;
-    console.log('[Notifications] Registering push token for user:', user.id);
-    void registerForPushNotificationsAsync(user.id);
+    void registerForPushNotificationsAsync(user.id).then((token) => {
+      if (!token) {
+        // Registration failed — clear the guard so it retries on next effect run
+        // (e.g. when the app returns to foreground).
+        console.warn('[Notifications] Registration returned no token — will retry on next foreground.');
+        registeredUserIdRef.current = null;
+      }
+    });
     // Provision the SMS-ingest token into the Keychain for the App Intent.
     void ensureIngestToken();
+  }, [user]);
+
+  // Retry push token registration when the app comes to foreground (if the
+  // previous attempt failed, registeredUserIdRef will be null).
+  useEffect(() => {
+    if (!user) return;
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state !== 'active') return;
+      if (registeredUserIdRef.current === user.id) return;
+      registeredUserIdRef.current = user.id;
+      void registerForPushNotificationsAsync(user.id).then((token) => {
+        if (!token) {
+          registeredUserIdRef.current = null;
+        }
+      });
+    });
+    return () => sub.remove();
   }, [user]);
 }

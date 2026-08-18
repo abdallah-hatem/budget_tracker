@@ -17,6 +17,8 @@ import Constants from 'expo-constants';
 import { Platform } from 'react-native';
 import { supabase } from '@/src/lib/supabase';
 
+const supabaseUrl = process.env.EXPO_PUBLIC_SUPABASE_URL;
+
 // ---------------------------------------------------------------------------
 // Foreground handler — set once at module load.
 // SDK 54 keys: shouldShowBanner + shouldShowList (replaces legacy shouldShowAlert).
@@ -40,6 +42,8 @@ export async function registerForPushNotificationsAsync(
 ): Promise<string | null> {
   try {
     console.log('[Notifications] Starting registration for user:', userId);
+    console.log('[Notifications] Supabase URL:', supabaseUrl);
+
     // Android: create a notification channel so banners are visible.
     if (Platform.OS === 'android') {
       await Notifications.setNotificationChannelAsync('default', {
@@ -48,8 +52,7 @@ export async function registerForPushNotificationsAsync(
       });
     }
 
-    // Request permission if not already granted. (Runs on the simulator too, so
-    // local notifications and `xcrun simctl push` can display and be tapped.)
+    // Request permission if not already granted.
     const { status: existingStatus } = await Notifications.getPermissionsAsync();
     let finalStatus = existingStatus;
     if (existingStatus !== 'granted') {
@@ -57,59 +60,97 @@ export async function registerForPushNotificationsAsync(
       finalStatus = status;
     }
     if (finalStatus !== 'granted') {
-      console.log('[Notifications] Notification permission denied. Status:', finalStatus);
+      console.warn('[Notifications] Permission denied. Status:', finalStatus);
       return null;
     }
     console.log('[Notifications] Permission granted.');
 
-    // A real Expo PUSH token requires a physical device (+ EAS projectId). On the
-    // simulator we stop here: permission is granted so notifications can show,
-    // but there is no push token to store.
     if (!Device.isDevice) {
-      console.log(
-        '[Notifications] Physical device required for a push token; permission granted, token skipped.',
-      );
+      console.log('[Notifications] Not a physical device — skipping push token.');
       return null;
     }
     console.log('[Notifications] Physical device confirmed.');
 
-    // Resolve EAS projectId — required by getExpoPushTokenAsync in SDK 49+.
-    // The user runs `eas init` to populate this; we guard gracefully if missing.
+    // Resolve EAS projectId.
     const projectId: string | undefined =
       Constants.expoConfig?.extra?.eas?.projectId ??
       Constants.easConfig?.projectId;
 
     if (!projectId) {
-      console.warn(
-        '[Notifications] No EAS projectId found in app config. ' +
-          'Run `eas init` to link your project. Push token registration skipped.',
-      );
+      console.warn('[Notifications] No EAS projectId. Skipping push token.');
       return null;
     }
     console.log('[Notifications] ProjectId:', projectId);
 
-    const tokenData = await Notifications.getExpoPushTokenAsync({ projectId });
-    const token = tokenData.data;
-    console.log('[Notifications] Got push token:', token.substring(0, 30) + '...');
+    // Verify we have a valid Supabase session before attempting the upsert.
+    console.log('[Notifications] Checking Supabase session...');
+    const {
+      data: { session },
+      error: sessionError,
+    } = await supabase.auth.getSession();
+    console.log('[Notifications] Session:', {
+      hasSession: !!session,
+      sessionUserId: session?.user?.id,
+      sessionError: sessionError?.message,
+      matchesTarget: session?.user?.id === userId,
+    });
+    if (sessionError || !session?.user) {
+      console.error('[Notifications] *** NO VALID SESSION — aborting push registration ***');
+      return null;
+    }
+    if (session.user.id !== userId) {
+      console.error('[Notifications] *** SESSION USER MISMATCH — aborting ***');
+      return null;
+    }
 
-    // Persist to Supabase push_tokens table (RLS: user can only write their own row).
-    const { error } = await supabase
-      .from('push_tokens')
-      .upsert(
-        { user_id: userId, token, platform: Platform.OS },
-        { onConflict: 'token' },
-      );
+    // Fetch the Expo push token.
+    let token: string;
+    try {
+      console.log('[Notifications] Fetching Expo push token...');
+      const tokenData = await Notifications.getExpoPushTokenAsync({ projectId });
+      token = tokenData.data;
+      console.log('[Notifications] Push token:', token.substring(0, 40) + '...');
+    } catch (tokenErr) {
+      console.error('[Notifications] *** getExpoPushTokenAsync FAILED ***', tokenErr);
+      return null;
+    }
 
-    if (error) {
-      console.warn('[Notifications] Failed to upsert push token:', error.code, error.message, error.details);
-      // Non-fatal — we still return the token so the caller is aware of it.
-    } else {
-      console.log('[Notifications] Push token upserted successfully.');
+    // Upsert to push_tokens (RLS: auth.uid() must equal user_id).
+    try {
+      console.log('[Notifications] Upserting to push_tokens...');
+      const { data, error } = await supabase
+        .from('push_tokens')
+        .upsert(
+          { user_id: userId, token, platform: Platform.OS },
+          { onConflict: 'token' },
+        )
+        .select('id');
+
+      if (error) {
+        console.error('[Notifications] *** UPSERT FAILED ***', {
+          code: error.code,
+          message: error.message,
+          details: error.details,
+          hint: error.hint,
+        });
+        if (
+          error.code === '42501' ||
+          error.message?.includes('row-level security') ||
+          error.message?.includes('JWT')
+        ) {
+          console.error('[Notifications] *** RLS VIOLATION — likely stale/wrong session ***');
+        }
+        return null;
+      }
+      console.log('[Notifications] ✅ Push token upserted. Row id:', data?.[0]?.id);
+    } catch (upsertErr) {
+      console.error('[Notifications] *** UPSERT THREW ***', upsertErr);
+      return null;
     }
 
     return token;
   } catch (err) {
-    console.warn('[Notifications] registerForPushNotificationsAsync error:', err);
+    console.error('[Notifications] registerForPushNotificationsAsync FATAL:', err);
     return null;
   }
 }
