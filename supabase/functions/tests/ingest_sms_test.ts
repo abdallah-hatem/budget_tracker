@@ -8,6 +8,8 @@ import {
   hasPerTransactionToken,
   extractTransferReference,
   isInstantTransfer,
+  chooseInternalTransferMatch,
+  type InternalTransferCandidate,
   type ExpoPushMessage,
   type IngestDeps,
 } from "../ingest-sms/index.ts";
@@ -282,6 +284,77 @@ Deno.test("isInstantTransfer recognizes Arabic Instapay wording", () => {
     true,
   );
   assertEquals(isInstantTransfer("POS purchase 2202 EGP"), false);
+});
+
+Deno.test("different-reference Instapay rows pair when the unique candidate is within 40 seconds", () => {
+  const candidate: InternalTransferCandidate = {
+    userId: VALID_USER_ID,
+    amount: 700,
+    type: "expense",
+    transferReference: "28450aa",
+    occurredAt: "2026-08-04T14:53:54.752975Z",
+    transactionId: "outgoing-id",
+  };
+
+  assertEquals(
+    chooseInternalTransferMatch(candidate, [
+      {
+        id: "incoming-id",
+        occurred_at: "2026-08-04T14:54:03.630957Z",
+        transfer_reference: "528450aa",
+      },
+    ]),
+    { id: "incoming-id" },
+  );
+});
+
+Deno.test("different-reference Instapay rows do not pair after 40 seconds", () => {
+  const candidate: InternalTransferCandidate = {
+    userId: VALID_USER_ID,
+    amount: 700,
+    type: "expense",
+    transferReference: "28450aa",
+    occurredAt: "2026-08-04T14:53:54.752975Z",
+    transactionId: "outgoing-id",
+  };
+
+  assertEquals(
+    chooseInternalTransferMatch(candidate, [
+      {
+        id: "incoming-id",
+        occurred_at: "2026-08-04T14:54:35.000000Z",
+        transfer_reference: "528450aa",
+      },
+    ]),
+    null,
+  );
+});
+
+Deno.test("different-reference Instapay rows stay separate when fallback is ambiguous", () => {
+  const candidate: InternalTransferCandidate = {
+    userId: VALID_USER_ID,
+    amount: 700,
+    type: "expense",
+    transferReference: "28450aa",
+    occurredAt: "2026-08-04T14:53:54.752975Z",
+    transactionId: "outgoing-id",
+  };
+
+  assertEquals(
+    chooseInternalTransferMatch(candidate, [
+      {
+        id: "incoming-a",
+        occurred_at: "2026-08-04T14:54:03.630957Z",
+        transfer_reference: "528450aa",
+      },
+      {
+        id: "incoming-b",
+        occurred_at: "2026-08-04T14:54:10.000000Z",
+        transfer_reference: "different-ref",
+      },
+    ]),
+    null,
+  );
 });
 
 Deno.test("matching opposite Instapay SMS rows are marked internal and not pushed", async () => {

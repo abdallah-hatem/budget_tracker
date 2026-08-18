@@ -1,4 +1,4 @@
-import { monthlyCycleStart, weeklyCycleStart } from '../cycles';
+import { monthlyCycle, monthlyCycleStart, weeklyCycle, weeklyCycleStart } from '../cycles';
 
 describe('monthlyCycleStart', () => {
   it('startDay before today -> cycle began this month (UTC)', () => {
@@ -71,5 +71,21 @@ describe('weeklyCycleStart', () => {
     const d = weeklyCycleStart(instant);
     expect(d.toISOString()).toBe('2026-07-04T00:00:00.000Z');
     expect(d.toISOString()).not.toBe('2026-07-11T00:00:00.000Z');
+  });
+});
+
+describe('cycle bounds and elapsed time', () => {
+  it('reports the active weekly window and elapsed fraction', () => {
+    const cycle = weeklyCycle(new Date('2026-07-15T12:00:00Z'));
+    expect(cycle.start.toISOString()).toBe('2026-07-11T00:00:00.000Z');
+    expect(cycle.end.toISOString()).toBe('2026-07-18T00:00:00.000Z');
+    expect(cycle.elapsedFraction).toBeCloseTo(4.5 / 7, 5);
+  });
+
+  it('reports a custom monthly window and elapsed fraction', () => {
+    const cycle = monthlyCycle(new Date('2026-08-15T12:00:00Z'), 10);
+    expect(cycle.start.toISOString()).toBe('2026-08-10T00:00:00.000Z');
+    expect(cycle.end.toISOString()).toBe('2026-09-10T00:00:00.000Z');
+    expect(cycle.elapsedFraction).toBeCloseTo(5.5 / 31, 5);
   });
 });

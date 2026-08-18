@@ -37,3 +37,31 @@ export function weeklyCycleStart(now: Date): Date {
   const back = (now.getUTCDay() + 1) % 7;
   return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - back, 0, 0, 0, 0));
 }
+
+export interface BudgetCycleBounds {
+  start: Date;
+  end: Date;
+  /** 0 at cycle start, 1 at cycle end. */
+  elapsedFraction: number;
+}
+
+function elapsedFraction(now: Date, start: Date, end: Date): number {
+  const span = end.getTime() - start.getTime();
+  if (span <= 0) return 1;
+  return Math.min(1, Math.max(0, (now.getTime() - start.getTime()) / span));
+}
+
+/** Full active monthly cycle, including its end and current time position. */
+export function monthlyCycle(now: Date, startDay: number): BudgetCycleBounds {
+  const start = monthlyCycleStart(now, startDay);
+  const day = Math.min(28, Math.max(1, Math.floor(startDay) || 1));
+  const end = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + 1, day));
+  return { start, end, elapsedFraction: elapsedFraction(now, start, end) };
+}
+
+/** Full active weekly cycle, starting Saturday (UTC). */
+export function weeklyCycle(now: Date): BudgetCycleBounds {
+  const start = weeklyCycleStart(now);
+  const end = new Date(start.getTime() + 7 * 86_400_000);
+  return { start, end, elapsedFraction: elapsedFraction(now, start, end) };
+}

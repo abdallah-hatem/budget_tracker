@@ -17,6 +17,14 @@ export type NewBudget = Pick<
   'scope' | 'category_slug' | 'period' | 'amount' | 'warn_pct'
 >;
 
+/** The active UTC cycle used to place the time marker on a budget rail. */
+export interface BudgetCycle {
+  start: string;
+  end: string;
+  /** 0 at cycle start, 1 at cycle end. */
+  elapsedFraction: number;
+}
+
 export interface BudgetProgress {
   budget: Budget;
   spent: number;
@@ -25,4 +33,6 @@ export interface BudgetProgress {
   /** Never negative. */
   remaining: number;
   tone: 'ok' | 'warn' | 'over';
+  /** Present for progress returned by useBudgets; optional for pure/test fixtures. */
+  cycle?: BudgetCycle;
 }

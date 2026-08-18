@@ -20,11 +20,14 @@ Completions API in JSON mode (`max_tokens: 256`, `temperature: 0`). The model's
 
 `ingest-sms` extracts a bank reference from Instapay messages. When the same
 user receives an incoming and outgoing SMS with the same reference, amount, and
-nearby timestamp, both rows are marked as internal transfers. They remain in
-history but are excluded from dashboard totals, budgets, balances, and pending
-review. Messages with a reference wait briefly before their pending push so the
-mirrored half can arrive without creating a false review alert. Amount/time
-alone never pair transactions.
+timestamp within 40 seconds, both rows are marked as internal transfers. If a
+bank gives the debit and credit different references, a unique same-amount,
+opposite-direction candidate within that same 40-second window is accepted as a
+fallback; ambiguous candidates remain visible for review. Internal rows remain
+in history but are excluded from dashboard totals, budgets, balances, and
+pending review. Reference-bearing messages wait 45 seconds before their
+pending push so the mirrored half can arrive without creating a false review
+alert.
 
 ## Local development
 

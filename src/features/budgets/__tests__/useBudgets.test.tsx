@@ -61,6 +61,22 @@ describe('useBudgets', () => {
     expect('to' in filterArg).toBe(false);
   });
 
+  it('returns the active cycle bounds and current elapsed fraction with each budget', async () => {
+    const { result } = renderHook(() => useBudgets());
+
+    await waitFor(() => expect(result.current.loading).toBe(false));
+
+    const cycle = result.current.progress[0]?.cycle;
+    expect(cycle).toEqual(expect.objectContaining({
+      start: expect.any(String),
+      end: expect.any(String),
+      elapsedFraction: expect.any(Number),
+    }));
+    expect(cycle?.elapsedFraction).toBeGreaterThanOrEqual(0);
+    expect(cycle?.elapsedFraction).toBeLessThanOrEqual(1);
+    expect(new Date(cycle?.start ?? '').getTime()).toBeLessThan(new Date(cycle?.end ?? '').getTime());
+  });
+
   it('refresh() re-fetches transactions (not just budgets)', async () => {
     const { result } = renderHook(() => useBudgets());
     await waitFor(() => expect(result.current.loading).toBe(false));

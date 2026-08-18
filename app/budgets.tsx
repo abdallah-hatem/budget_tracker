@@ -13,6 +13,7 @@ import { useVisibleCategories } from '@/src/features/categories/hiddenCategories
 import { categoryLabel } from '@/src/features/transactions/display';
 import { t, isRTL } from '@/src/lib/i18n';
 import { FONT } from '@/src/lib/font';
+import { BudgetCycleRail } from '@/src/features/budgets/BudgetCycleRail';
 import type { Locale } from '@/src/types';
 import type { Budget, BudgetPeriod, BudgetProgress, BudgetScope } from '@/src/features/budgets/types';
 
@@ -578,18 +579,16 @@ function BudgetRow({
           </View>
         </View>
 
-        {/* Progress track — filled width is clamped so an overspent bar never overflows */}
-        <View style={{ height: 8, borderRadius: 4, backgroundColor: OVERLAY, overflow: 'hidden' }}>
-          <View
-            style={{
-              height: '100%',
-              width: `${Math.min(100, pct)}%`,
-              backgroundColor: barColor,
-              borderRadius: 4,
-              alignSelf: rtl ? 'flex-end' : 'flex-start',
-            }}
+        {progress.cycle ? (
+          <BudgetCycleRail
+            cycle={progress.cycle}
+            spendPct={pct}
+            spendColor={barColor}
+            locale={locale}
+            rtl={rtl}
+            testID={`budget-cycle-rail-${budget.id}`}
           />
-        </View>
+        ) : null}
 
         {/* Two stacked lines: four money elements never fit one phone line once
             EGP amounts reach thousands (they used to collide and run off-screen). */}

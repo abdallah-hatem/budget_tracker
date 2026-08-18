@@ -11,8 +11,8 @@ import { t, isRTL } from '@/src/lib/i18n';
 import { FONT } from '@/src/lib/font';
 import type { Locale } from '@/src/types';
 import type { BudgetProgress } from './types';
+import { BudgetCycleRail } from './BudgetCycleRail';
 
-const OVERLAY = '#1C2322';
 const INK = '#F4F7F5';
 const INK3 = '#6B7672';
 const ACCENT = '#2BD98E';
@@ -163,18 +163,16 @@ function SummaryRow({
           {label}
         </AppText>
 
-        {/* Progress track — filled width is clamped so an overspent bar never overflows */}
-        <View style={{ height: 8, borderRadius: 4, backgroundColor: OVERLAY, overflow: 'hidden' }}>
-          <View
-            style={{
-              height: '100%',
-              width: `${Math.min(100, pct)}%`,
-              backgroundColor: barColor,
-              borderRadius: 4,
-              alignSelf: rtl ? 'flex-end' : 'flex-start',
-            }}
+        {progress.cycle ? (
+          <BudgetCycleRail
+            cycle={progress.cycle}
+            spendPct={pct}
+            spendColor={barColor}
+            locale={locale}
+            rtl={rtl}
+            testID={`budget-summary-cycle-rail-${budget.id}`}
           />
-        </View>
+        ) : null}
 
         {/* Stacked, not side-by-side: four money elements collide and overflow
             once EGP amounts reach thousands. */}

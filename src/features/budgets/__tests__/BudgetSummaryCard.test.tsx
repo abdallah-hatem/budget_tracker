@@ -54,6 +54,11 @@ function prog(
     pct: over.pct ?? 10,
     remaining: over.remaining ?? b.amount - (over.spent ?? 100),
     tone: over.tone ?? 'ok',
+    cycle: {
+      start: '2026-08-01T00:00:00.000Z',
+      end: '2026-09-01T00:00:00.000Z',
+      elapsedFraction: 0.5,
+    },
   };
 }
 

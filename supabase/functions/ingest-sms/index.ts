@@ -49,8 +49,10 @@ export function collapseRepeatedBody(text: string): string {
 
 /** How long two identical no-token messages are assumed to be the same event. */
 const DEDUPE_WINDOW_MS = 10 * 60 * 1000;
-const INTERNAL_TRANSFER_PAIR_WINDOW_MS = 10 * 60 * 1000;
-const INTERNAL_TRANSFER_NOTIFICATION_DELAY_MS = 30 * 1000;
+const INTERNAL_TRANSFER_PAIR_WINDOW_MS = 40 * 1000;
+// Wait slightly longer than the pairing window so a late mirrored SMS does
+// not produce a transient notification before the fallback matcher runs.
+const INTERNAL_TRANSFER_NOTIFICATION_DELAY_MS = 45 * 1000;
 
 type EdgeRuntimeWithWaitUntil = {
   waitUntil: (promise: Promise<unknown>) => void;
@@ -147,6 +149,41 @@ export interface InternalTransferCandidate {
   transferReference: string;
   occurredAt: string;
   transactionId?: string;
+}
+
+export interface InternalTransferRow {
+  id: string;
+  occurred_at: string;
+  transfer_reference: string | null;
+}
+
+/**
+ * Select the opposite side of an Instapay transfer.
+ *
+ * An exact reference match always wins. Some banks emit different references
+ * for the debit and credit SMS, so a unique same-amount/opposite-direction row
+ * within the 40-second window is accepted as a conservative fallback. If the
+ * fallback is ambiguous, leave both rows visible for review.
+ */
+export function chooseInternalTransferMatch(
+  candidate: InternalTransferCandidate,
+  rows: InternalTransferRow[],
+): { id: string } | null {
+  const targetMs = new Date(candidate.occurredAt).getTime();
+  if (!Number.isFinite(targetMs)) return null;
+
+  const withinWindow = rows.filter((row) => {
+    if (row.id === candidate.transactionId) return false;
+    const rowMs = new Date(row.occurred_at).getTime();
+    return Number.isFinite(rowMs) && Math.abs(rowMs - targetMs) <= INTERNAL_TRANSFER_PAIR_WINDOW_MS;
+  });
+
+  const reference = candidate.transferReference.trim().toLowerCase();
+  const exact = withinWindow.find(
+    (row) => row.transfer_reference?.trim().toLowerCase() === reference,
+  );
+  if (exact) return { id: exact.id };
+  return withinWindow.length === 1 ? { id: withinWindow[0].id } : null;
 }
 
 /**
@@ -402,7 +439,7 @@ export async function handleIngest(
 
   // Instapay card payments produce two bank messages: an outgoing debit from
   // the funding account and an incoming credit to the card. Keep the bank's
-  // reference only for these messages; it is the safe join key for pairing.
+  // reference only for these messages; it is the preferred join key for pairing.
   const transferReference = isInstantTransfer(cleanText)
     ? extractTransferReference(cleanText)
     : null;
@@ -587,26 +624,30 @@ if (import.meta.main) {
 
     async findMatchingTransfer(candidate) {
       const opposite = candidate.type === "income" ? "expense" : "income";
+      const targetMs = new Date(candidate.occurredAt).getTime();
+      if (!Number.isFinite(targetMs)) return null;
       let query = sb
         .from("transactions")
-        .select("id, occurred_at")
+        .select("id, occurred_at, transfer_reference")
         .eq("user_id", candidate.userId)
         .eq("source", "sms")
         .eq("type", opposite)
         .eq("amount", candidate.amount)
-        .eq("transfer_reference", candidate.transferReference)
         .eq("is_internal_transfer", false)
+        .gte(
+          "occurred_at",
+          new Date(targetMs - INTERNAL_TRANSFER_PAIR_WINDOW_MS).toISOString(),
+        )
+        .lte(
+          "occurred_at",
+          new Date(targetMs + INTERNAL_TRANSFER_PAIR_WINDOW_MS).toISOString(),
+        )
         .order("created_at", { ascending: false })
-        .limit(10);
+        .limit(20);
       if (candidate.transactionId) query = query.neq("id", candidate.transactionId);
       const { data, error } = await query;
       if (error || !data) return null;
-      const targetMs = new Date(candidate.occurredAt).getTime();
-      const match = (data as { id: string; occurred_at: string }[]).find((row) => {
-        const rowMs = new Date(row.occurred_at).getTime();
-        return Number.isFinite(rowMs) && Math.abs(rowMs - targetMs) <= INTERNAL_TRANSFER_PAIR_WINDOW_MS;
-      });
-      return match ? { id: match.id } : null;
+      return chooseInternalTransferMatch(candidate, data as InternalTransferRow[]);
     },
 
     async markInternalTransfer(ids) {

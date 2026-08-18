@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { listBudgets } from './api';
 import { computeProgress } from './progress';
-import { monthlyCycleStart, weeklyCycleStart } from './cycles';
+import { monthlyCycle, weeklyCycle } from './cycles';
 import type { Budget, BudgetProgress } from './types';
 import { useTransactions } from '@/src/features/transactions/useTransactions';
 import { useMonthStart } from '@/src/features/dashboard/MonthStartProvider';
@@ -24,8 +24,8 @@ export function useBudgets(): {
   const [now, setNow] = useState(() => new Date());
   const from = useMemo(() => {
     // Fetch from the earlier of the two cycle starts so both are covered.
-    const m = monthlyCycleStart(now, startDay);
-    const w = weeklyCycleStart(now);
+    const m = monthlyCycle(now, startDay).start;
+    const w = weeklyCycle(now).start;
     return (m < w ? m : w).toISOString();
   }, [now, startDay]);
 
@@ -52,19 +52,33 @@ export function useBudgets(): {
     void refresh();
   }, [refresh]);
 
+  // Keep the marker and remaining-time copy fresh while the Budgets screen is
+  // open, without re-fetching budgets or transactions every minute.
+  useEffect(() => {
+    const timer = setInterval(() => setNow(new Date()), 60_000);
+    return () => clearInterval(timer);
+  }, []);
+
   const progress = useMemo(() => {
-    const monthStart = monthlyCycleStart(now, startDay);
-    const weekStart = weeklyCycleStart(now);
+    const monthCycle = monthlyCycle(now, startDay);
+    const weekCycle = weeklyCycle(now);
     return budgets.map((b) => {
-      const since = b.period === 'weekly' ? weekStart : monthStart;
+      const cycle = b.period === 'weekly' ? weekCycle : monthCycle;
       let spent = 0;
       for (const t of txns ?? []) {
         if (t.type !== 'expense' || t.status !== 'confirmed' || t.is_internal_transfer) continue;
-        if (new Date(t.occurred_at) < since) continue;
+        if (new Date(t.occurred_at) < cycle.start) continue;
         if (b.scope === 'category' && t.category_slug !== b.category_slug) continue;
         spent += t.amount;
       }
-      return computeProgress(b, spent);
+      return {
+        ...computeProgress(b, spent),
+        cycle: {
+          start: cycle.start.toISOString(),
+          end: cycle.end.toISOString(),
+          elapsedFraction: cycle.elapsedFraction,
+        },
+      };
     });
   }, [budgets, txns, now, startDay]);
 
