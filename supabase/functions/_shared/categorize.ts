@@ -72,15 +72,23 @@ function customCatalogBlock(extra: CustomCategory[]): string[] {
 }
 
 // Groq model + endpoint. Swap the model here if Groq deprecates it.
-// HISTORY: migrated to Llama 4 Scout after benchmarking — but on 2026-07-18 Groq
-// REMOVED scout from the catalog entirely (404 "model does not exist"), which
-// broke SMS ingest. Reverted to llama-3.3-70b-versatile, which is still served,
-// handles Arabic/English well, and is the model these prompts were originally
-// tuned for (valid JSON under response_format:json_object; qwen3 / gpt-oss failed
-// that JSON mode in the earlier benchmark). NOTE: Groq lists 3.3-70b as slated
-// for decommission ~2026-08-16 — re-evaluate the catalog and migrate again before
-// then (or if it 404s sooner, as scout did).
-export const GROQ_MODEL = "llama-3.3-70b-versatile";
+// HISTORY: llama-4-scout was removed 2026-07-18; we fell back to
+// llama-3.3-70b-versatile, which Groq then decommissioned too — by 2026-08-20 the
+// catalog had NO Llama models left and every call 404'd, taking SMS capture down.
+// The survivors (gpt-oss, qwen) are REASONING models: they spend the token budget
+// thinking, so with the old max_tokens:256 they returned an EMPTY completion (and
+// json_validate_failed under response_format). Fix = gpt-oss-120b with real
+// headroom + reasoning_effort "low". Verified on live SMS: Talabat debit, both
+// InstaPay directions, and a promo correctly classified as kind:"offer".
+// qwen3.6-27b still fails JSON mode even with headroom — do not use it.
+export const GROQ_MODEL = "openai/gpt-oss-120b";
+
+// Reasoning models need room to think BEFORE emitting the answer; too small a
+// budget yields an empty completion rather than an error. Kept as low as is safe.
+const SINGLE_MAX_TOKENS = 2048;
+const MANY_MAX_TOKENS = 3072;
+const REASONING_EFFORT = "low";
+
 const GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
 
 function systemPrompt(locale: Locale, extra: CustomCategory[] = []): string {
@@ -111,7 +119,8 @@ export function buildRequestBody(
   return {
     model: GROQ_MODEL,
     temperature: 0,
-    max_tokens: 256,
+    max_tokens: SINGLE_MAX_TOKENS,
+    reasoning_effort: REASONING_EFFORT,
     response_format: { type: "json_object" },
     messages: [
       { role: "system", content: systemPrompt(locale, extra) },
@@ -295,7 +304,8 @@ export function buildManyRequestBody(
   return {
     model: GROQ_MODEL,
     temperature: 0,
-    max_tokens: 1024, // room for several transactions
+    max_tokens: MANY_MAX_TOKENS, // reasoning + room for several transactions
+    reasoning_effort: REASONING_EFFORT,
     response_format: { type: "json_object" },
     messages: [
       { role: "system", content: manySystemPrompt(locale, extra) },

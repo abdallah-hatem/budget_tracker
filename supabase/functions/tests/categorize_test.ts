@@ -113,7 +113,10 @@ Deno.test("maps a well-formed English completion to ParsedTransaction", async ()
   // Verify the request we sent Groq: model, max_tokens, JSON mode, system+user.
   const body = calls[0] as Record<string, unknown>;
   assertEquals(body.model, GROQ_MODEL);
-  assertEquals(body.max_tokens, 256);
+  // Reasoning models need headroom: with a small budget they spend it thinking
+  // and return an EMPTY completion (see GROQ_MODEL history in categorize.ts).
+  assertEquals(body.max_tokens, 2048);
+  assertEquals(body.reasoning_effort, "low");
   assertEquals(body.response_format, { type: "json_object" });
   const messages = body.messages as Array<Record<string, unknown>>;
   assertEquals(messages.length, 2);
