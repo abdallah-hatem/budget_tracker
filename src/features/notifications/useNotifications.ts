@@ -20,12 +20,14 @@ import { ensureIngestToken } from '@/src/features/ingest/api';
 import { updateTransaction, deleteTransaction } from '@/src/features/transactions/api';
 import { useDataSync } from '@/src/features/sync/dataSync';
 import { categoryLabel } from '@/src/features/transactions/display';
+import { subscribeCategories, getCategoriesVersion } from '@/src/lib/categories';
 import {
   getQuickActions,
   subscribeQuickActions,
   peekQuickActions,
   type QuickAction,
 } from './quickActions';
+import { enqueueAction, drainActions, type PendingAction } from './pendingActions';
 import { t } from '@/src/lib/i18n';
 import type { Locale } from '@/src/types';
 
@@ -64,6 +66,15 @@ export function useNotifications(): void {
     };
   }, []);
 
+  // The custom-category registry (src/lib/categories) hydrates asynchronously
+  // after sign-in (CategoriesProvider). Track its version so the notification
+  // category registration effect below re-runs once it changes — otherwise a
+  // custom category's slug (e.g. "c_23232") can get baked into the registered
+  // action buttons if that effect ran before hydration finished, and it would
+  // never re-register since neither `locale` nor `quickActions` change later.
+  const [categoriesVersion, setCategoriesVersion] = useState(getCategoriesVersion());
+  useEffect(() => subscribeCategories(() => setCategoriesVersion(getCategoriesVersion())), []);
+
   // Drop the app-icon badge by one, LOCALLY (no network). A notification action
   // runs in a very short iOS background window; a network round-trip (fetching
   // the true count) often doesn't finish before the app is suspended, so the
@@ -78,9 +89,55 @@ export function useNotifications(): void {
     }
   }, []);
 
+  // Apply ONE queued entry (confirm / reject / note / quick preset) against
+  // the API. Called by drainPendingActions below — an entry that throws here
+  // stays queued for the next drain (see pendingActions.ts). Deleting an
+  // already-deleted row and confirming an already-confirmed row are both
+  // idempotent, so replaying an entry that in fact already landed (e.g. the
+  // write succeeded but the response never reached JS to record it) is
+  // harmless.
+  const applyPendingAction = useCallback(async (entry: PendingAction) => {
+    if (entry.action === 'confirm') {
+      await updateTransaction(entry.txnId, { status: 'confirmed' });
+      return;
+    }
+    if (entry.action === 'reject') {
+      await deleteTransaction(entry.txnId);
+      return;
+    }
+    if (entry.action === 'note') {
+      await updateTransaction(
+        entry.txnId,
+        entry.note ? { note: entry.note, status: 'confirmed' } : { status: 'confirmed' },
+      );
+      return;
+    }
+    if (entry.action.startsWith(QUICK_PREFIX)) {
+      await updateTransaction(entry.txnId, {
+        category_slug: entry.categorySlug,
+        type: entry.type,
+        note: entry.note,
+        status: 'confirmed',
+      });
+      return;
+    }
+    // Unrecognized action — nothing to apply; don't retry it forever.
+  }, []);
+
+  // Drain the durable queue: attempt every entry, removing only the ones that
+  // succeed. Notifies the rest of the app once if anything actually applied.
+  const drainPendingActions = useCallback(async () => {
+    let appliedAny = false;
+    await drainActions(async (entry) => {
+      await applyPendingAction(entry);
+      appliedAny = true;
+    });
+    if (appliedAny) notifyTxnsChanged();
+  }, [applyPendingAction, notifyTxnsChanged]);
+
   // Handle a notification response: an action-button tap (Confirm/Edit/Reject)
-  // or a plain body tap. Confirm/Reject act on the transaction in the background
-  // (no app open); Edit and plain taps deep-link into the app.
+  // or a plain body tap. Confirm/Reject/quick/note enqueue a durable action and
+  // drain immediately (no app open); Edit and plain taps deep-link into the app.
   const handleResponse = useCallback(
     async (response: Notifications.NotificationResponse) => {
       const data = (response.notification.request.content.data ?? {}) as {
@@ -92,60 +149,53 @@ export function useNotifications(): void {
 
       if (action === 'confirm' && txnId) {
         // Drop the badge first (instant, local) so it commits before iOS
-        // suspends the app, then do the DB write.
+        // suspends the app, then queue + attempt the DB write. Queuing FIRST
+        // means the write survives even if the app is suspended before the
+        // request completes — the next drain (foreground/cold start) retries it.
         await decrementBadge();
-        try {
-          await updateTransaction(txnId, { status: 'confirmed' });
-          notifyTxnsChanged();
-        } catch {
-          /* best-effort */
-        }
+        await enqueueAction({ txnId, action: 'confirm', at: Date.now() });
+        await drainPendingActions();
         return;
       }
       if (action === 'reject' && txnId) {
         await decrementBadge();
-        try {
-          await deleteTransaction(txnId);
-          notifyTxnsChanged();
-        } catch {
-          /* best-effort */
-        }
+        await enqueueAction({ txnId, action: 'reject', at: Date.now() });
+        await drainPendingActions();
         return;
       }
       // A user-defined quick action → file the txn into the preset's category /
-      // type / note and confirm it, in the background (like Confirm).
+      // type / note and confirm it, in the background (like Confirm). The
+      // RESOLVED fields are queued (not just the preset id), so the action
+      // still applies correctly even if the user edits/deletes the preset
+      // before this drains.
       if (typeof action === 'string' && action.startsWith(QUICK_PREFIX) && txnId) {
         await decrementBadge();
-        try {
-          const id = action.slice(QUICK_PREFIX.length);
-          const preset = quickActionsRef.current.find((q) => q.id === id);
-          if (preset) {
-            await updateTransaction(txnId, {
-              category_slug: preset.categorySlug,
-              type: preset.type,
-              note: preset.note,
-              status: 'confirmed',
-            });
-            notifyTxnsChanged();
-          }
-        } catch {
-          /* best-effort */
+        const id = action.slice(QUICK_PREFIX.length);
+        const preset = quickActionsRef.current.find((q) => q.id === id);
+        if (preset) {
+          await enqueueAction({
+            txnId,
+            action,
+            categorySlug: preset.categorySlug,
+            type: preset.type,
+            note: preset.note,
+            at: Date.now(),
+          });
+          await drainPendingActions();
         }
         return;
       }
       // 'note' text-input action → attach the typed note (if any) and confirm.
       if (action === 'note' && txnId) {
         await decrementBadge();
-        try {
-          const typed = typeof response.userText === 'string' ? response.userText.trim() : '';
-          await updateTransaction(
-            txnId,
-            typed ? { note: typed, status: 'confirmed' } : { status: 'confirmed' },
-          );
-          notifyTxnsChanged();
-        } catch {
-          /* best-effort */
-        }
+        const typed = typeof response.userText === 'string' ? response.userText.trim() : '';
+        await enqueueAction({
+          txnId,
+          action: 'note',
+          note: typed || undefined,
+          at: Date.now(),
+        });
+        await drainPendingActions();
         return;
       }
       // 'edit' action → open the app on the Pending tab AND open the edit sheet
@@ -159,7 +209,7 @@ export function useNotifications(): void {
         router.push(data.url as never);
       }
     },
-    [router, notifyTxnsChanged, decrementBadge],
+    [router, decrementBadge, drainPendingActions],
   );
 
   // Re-apply the LAST notification response on cold start and on every
@@ -192,8 +242,9 @@ export function useNotifications(): void {
   // ------------------------------------------------------------------
   // Register the SMS-pending action category shown on long-press:
   // Confirm · <user quick actions> · Add note · Edit · Reject. Pure JS via
-  // expo-notifications → OTA-able. Re-registered when the locale OR the user's
-  // quick-action presets change so the buttons stay current.
+  // expo-notifications → OTA-able. Re-registered when the locale, the user's
+  // quick-action presets, OR the category registry (custom categories
+  // hydrating in) change so the buttons stay current.
   // ------------------------------------------------------------------
   useEffect(() => {
     void Notifications.setNotificationCategoryAsync(SMS_PENDING_CATEGORY, [
@@ -235,7 +286,7 @@ export function useNotifications(): void {
     ]).catch(() => {
       /* best-effort */
     });
-  }, [locale, quickActions]);
+  }, [locale, quickActions, categoriesVersion]);
 
   // ------------------------------------------------------------------
   // Taps / action buttons while the app is RUNNING (foreground / background):
@@ -262,11 +313,19 @@ export function useNotifications(): void {
   useEffect(() => {
     if (!navReady || loading) return;
     void processLastResponse();
+    // Also drain the durable action queue here: this is the first point the
+    // session is guaranteed authenticated, so any Confirm/Reject/quick/note
+    // write that failed in the background (offline, or the app got suspended
+    // mid-request) gets retried now instead of staying lost.
+    void drainPendingActions();
     const sub = AppState.addEventListener('change', (s) => {
-      if (s === 'active') void processLastResponse();
+      if (s === 'active') {
+        void processLastResponse();
+        void drainPendingActions();
+      }
     });
     return () => sub.remove();
-  }, [navReady, loading, processLastResponse]);
+  }, [navReady, loading, processLastResponse, drainPendingActions]);
 
   // ------------------------------------------------------------------
   // Token registration — once per signed-in user

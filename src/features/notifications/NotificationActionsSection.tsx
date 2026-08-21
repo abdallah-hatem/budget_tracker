@@ -1,7 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import { View, Text, TextInput, ScrollView, Keyboard } from 'react-native';
 import { CollapsibleCard, CategoryAvatar, PressableScale } from '../../ui';
-import { expenseCategories, incomeCategories, categoryBySlug } from '../../lib/categories';
+import {
+  expenseCategories,
+  incomeCategories,
+  categoryBySlug,
+  subscribeCategories,
+  getCategoriesVersion,
+} from '../../lib/categories';
 import { useVisibleCategories } from '../categories/hiddenCategories';
 import { categoryLabel } from '../transactions/display';
 import { t, isRTL } from '../../lib/i18n';
@@ -47,6 +53,16 @@ export function NotificationActionsSection({ locale }: { locale: Locale }) {
   useEffect(() => {
     getQuickActions().then(setActions).catch(() => {});
   }, []);
+
+  // Custom categories hydrate asynchronously (CategoriesProvider). This
+  // screen's category labels/avatars are read fresh on every render from the
+  // runtime registry (categoryLabel / categoryBySlug), but nothing else here
+  // re-renders when that registry changes — so if a user opens Settings
+  // before hydration finishes, a custom category could keep showing its raw
+  // slug until some unrelated re-render happens. Subscribe so hydration
+  // itself triggers the re-render.
+  const [, setCategoriesVersion] = useState(getCategoriesVersion());
+  useEffect(() => subscribeCategories(() => setCategoriesVersion(getCategoriesVersion())), []);
 
   const atMax = actions.length >= MAX_QUICK_ACTIONS;
 
