@@ -4,7 +4,7 @@
 
 export interface AiEvent {
   user_id: string | null;
-  fn: "categorize" | "transcribe" | "ingest-sms";
+  fn: "categorize" | "transcribe" | "ingest-sms" | "push";
   source?: "voice" | "text" | "sms" | null;
   model?: string | null;
   ok: boolean;

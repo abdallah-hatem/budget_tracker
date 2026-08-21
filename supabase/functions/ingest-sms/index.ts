@@ -134,6 +134,14 @@ export interface ExpoPushMessage {
   categoryId?: string;
 }
 
+/** One Expo push "ticket" — the per-message result of a push send. */
+export interface PushTicket {
+  status: "ok" | "error";
+  id?: string;
+  message?: string;
+  details?: { error?: string };
+}
+
 /** A user keyword rule: when `keyword` appears in the SMS, force this category/note. */
 export interface SmsRule {
   keyword: string;
@@ -251,8 +259,14 @@ export interface IngestDeps {
   getPushTokens: (userId: string) => Promise<string[]>;
   /** Count the user's pending transactions (for the app-icon badge). */
   countPending: (userId: string) => Promise<number>;
-  /** Send one or more Expo push messages (best-effort). */
-  sendPush: (messages: ExpoPushMessage[]) => Promise<void>;
+  /**
+   * Send one or more Expo push messages (best-effort) and return Expo's
+   * per-message tickets, IN THE SAME ORDER as `messages`. Must never throw —
+   * on any network/parse failure, resolve to `[]`.
+   */
+  sendPush: (messages: ExpoPushMessage[]) => Promise<PushTicket[]>;
+  /** Delete a dead push token (e.g. after Expo reports DeviceNotRegistered). Best-effort; never throws. */
+  deletePushToken: (token: string) => Promise<void>;
   /** Optional observability sink (omitted in tests). */
   logEvent?: (e: AiEvent) => void;
 }
@@ -545,7 +559,28 @@ export async function handleIngest(
         },
         ...(typeof badge === "number" ? { badge } : {}),
       }));
-      await deps.sendPush(messages);
+      const tickets = await deps.sendPush(messages);
+      // Expo returns tickets in the same order as the messages sent, so pair
+      // tickets[i] with the token used for messages[i]. Log failures and prune
+      // dead tokens; stay silent on the success path (no noise on top of the
+      // ingest's own success event).
+      try {
+        for (let i = 0; i < tickets.length; i++) {
+          const ticket = tickets[i];
+          if (ticket.status !== "error") continue;
+          const failedToken = messages[i]?.to;
+          const expoError = ticket.details?.error;
+          deps.logEvent?.({
+            user_id: userId, fn: "push", ok: false,
+            error: `${expoError ?? "unknown"}: ${ticket.message ?? ""}`,
+          });
+          if (expoError === "DeviceNotRegistered" && failedToken) {
+            await deps.deletePushToken(failedToken).catch(() => {/* swallow */});
+          }
+        }
+      } catch (_e) {
+        // Swallow — observability on the push result must never throw.
+      }
     } catch (_e) {
       // Swallow — push failure must never affect the 200 response.
     }
@@ -685,14 +720,29 @@ if (import.meta.main) {
     },
 
     async sendPush(messages) {
-      await fetch("https://exp.host/--/api/v2/push/send", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "Accept": "application/json",
-        },
-        body: JSON.stringify(messages),
-      });
+      try {
+        const res = await fetch("https://exp.host/--/api/v2/push/send", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+          },
+          body: JSON.stringify(messages),
+        });
+        const body = await res.json();
+        return Array.isArray(body?.data) ? body.data : [];
+      } catch (_e) {
+        // Must never throw — a push failure must not break the ingest response.
+        return [];
+      }
+    },
+
+    async deletePushToken(token) {
+      try {
+        await sb.from("push_tokens").delete().eq("token", token);
+      } catch (_e) {
+        // Best-effort — swallow.
+      }
     },
 
     logEvent: (e) => void logAiEvent(e),

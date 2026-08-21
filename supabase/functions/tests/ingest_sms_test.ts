@@ -14,6 +14,7 @@ import {
   type IngestDeps,
 } from "../ingest-sms/index.ts";
 import type { ParsedTransaction } from "../_shared/categorize.ts";
+import type { AiEvent } from "../_shared/aiEvents.ts";
 
 // ---------------------------------------------------------------------------
 // Test fixtures
@@ -86,7 +87,8 @@ function makeDeps(over: Partial<IngestDeps> = {}): IngestDeps {
     touchToken: () => Promise.resolve(),
     getPushTokens: () => Promise.resolve([]),
     countPending: () => Promise.resolve(3),
-    sendPush: () => Promise.resolve(),
+    sendPush: () => Promise.resolve([]),
+    deletePushToken: () => Promise.resolve(),
     ...over,
   };
 }
@@ -387,7 +389,7 @@ Deno.test("matching opposite Instapay SMS rows are marked internal and not pushe
       getPushTokens: () => Promise.resolve([FAKE_PUSH_TOKEN]),
       sendPush: () => {
         pushCalled = true;
-        return Promise.resolve();
+        return Promise.resolve([]);
       },
     }),
   );
@@ -787,7 +789,7 @@ Deno.test(
         sendPush: (msgs) => {
           captured.push(msgs);
           resolvePush();
-          return Promise.resolve();
+          return Promise.resolve([]);
         },
       }),
     );
@@ -826,7 +828,7 @@ Deno.test(
         getPushTokens: () => Promise.resolve([]),
         sendPush: () => {
           sendPushCalled = true;
-          return Promise.resolve();
+          return Promise.resolve([]);
         },
       }),
     );
@@ -850,7 +852,7 @@ Deno.test(
         getPushTokens: () => Promise.resolve([FAKE_PUSH_TOKEN]),
         sendPush: () => {
           sendPushCalled = true;
-          return Promise.resolve();
+          return Promise.resolve([]);
         },
       }),
     );
@@ -889,6 +891,159 @@ Deno.test(
     await pushDone;
     // Give one more tick for the catch block to run.
     await Promise.resolve();
+  },
+);
+
+// ---------------------------------------------------------------------------
+// Tests: push delivery observability (Expo ticket handling)
+// ---------------------------------------------------------------------------
+
+Deno.test(
+  "push: DeviceNotRegistered ticket → logs a push event and deletes the dead token",
+  async () => {
+    const loggedEvents: AiEvent[] = [];
+    let deletedToken: string | null = null;
+    let resolveDelete!: () => void;
+    const deleteDone = new Promise<void>((r) => (resolveDelete = r));
+
+    const res = await handleIngest(
+      postReq({ token: VALID_TOKEN, text: "Paid 250 EGP for lunch" }),
+      makeDeps({
+        getPushTokens: () => Promise.resolve([FAKE_PUSH_TOKEN]),
+        sendPush: () =>
+          Promise.resolve([
+            { status: "error", message: "not registered", details: { error: "DeviceNotRegistered" } },
+          ]),
+        deletePushToken: (token) => {
+          deletedToken = token;
+          resolveDelete();
+          return Promise.resolve();
+        },
+        logEvent: (e) => loggedEvents.push(e),
+      }),
+    );
+
+    assertEquals(res.status, 200);
+    await deleteDone;
+
+    assertEquals(deletedToken, FAKE_PUSH_TOKEN);
+    // logEvent also receives the ingest's own "ingest-sms" success event —
+    // filter to the push-specific one.
+    const pushEvents = loggedEvents.filter((e) => e.fn === "push");
+    assertEquals(pushEvents.length, 1);
+    assertEquals(pushEvents[0].ok, false);
+    assert(typeof pushEvents[0].error === "string" && pushEvents[0].error!.includes("DeviceNotRegistered"));
+  },
+);
+
+Deno.test(
+  "push: a non-DeviceNotRegistered error ticket is logged but the token is NOT deleted",
+  async () => {
+    const loggedEvents: AiEvent[] = [];
+    let deleteCalled = false;
+    let resolveLog!: () => void;
+    const logDone = new Promise<void>((r) => (resolveLog = r));
+
+    const res = await handleIngest(
+      postReq({ token: VALID_TOKEN, text: "Paid 250 EGP for lunch" }),
+      makeDeps({
+        getPushTokens: () => Promise.resolve([FAKE_PUSH_TOKEN]),
+        sendPush: () =>
+          Promise.resolve([
+            { status: "error", message: "rate limited", details: { error: "MessageRateExceeded" } },
+          ]),
+        deletePushToken: () => {
+          deleteCalled = true;
+          return Promise.resolve();
+        },
+        logEvent: (e) => {
+          loggedEvents.push(e);
+          if (e.fn === "push") resolveLog();
+        },
+      }),
+    );
+
+    assertEquals(res.status, 200);
+    await logDone;
+    // Give a couple more ticks to make sure a delete would have fired by now.
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const pushEvents = loggedEvents.filter((e) => e.fn === "push");
+    assertEquals(pushEvents.length, 1);
+    assertEquals(pushEvents[0].ok, false);
+    assertEquals(deleteCalled, false, "only DeviceNotRegistered should prune the token");
+  },
+);
+
+Deno.test(
+  "push: all-ok tickets → no push event logged, no token deleted",
+  async () => {
+    const loggedEvents: AiEvent[] = [];
+    let deleteCalled = false;
+    let resolvePush!: () => void;
+    const pushDone = new Promise<void>((r) => (resolvePush = r));
+
+    const res = await handleIngest(
+      postReq({ token: VALID_TOKEN, text: "Paid 250 EGP for lunch" }),
+      makeDeps({
+        getPushTokens: () => Promise.resolve([FAKE_PUSH_TOKEN]),
+        sendPush: () => {
+          resolvePush();
+          return Promise.resolve([{ status: "ok", id: "ticket-1" }]);
+        },
+        deletePushToken: () => {
+          deleteCalled = true;
+          return Promise.resolve();
+        },
+        logEvent: (e) => loggedEvents.push(e),
+      }),
+    );
+
+    assertEquals(res.status, 200);
+    await pushDone;
+    // Give the tickets-processing loop a few ticks to run to completion.
+    await new Promise((r) => setTimeout(r, 10));
+
+    const pushEvents = loggedEvents.filter((e) => e.fn === "push");
+    assertEquals(pushEvents.length, 0, "success path must stay quiet");
+    assertEquals(deleteCalled, false);
+  },
+);
+
+Deno.test(
+  "push: two tokens, only the SECOND ticket errors → the SECOND token is deleted (index pairing)",
+  async () => {
+    const TOKEN_A = "ExponentPushToken[device-a]";
+    const TOKEN_B = "ExponentPushToken[device-b]";
+    let deletedToken: string | null = null;
+    let resolveDelete!: () => void;
+    const deleteDone = new Promise<void>((r) => (resolveDelete = r));
+
+    const res = await handleIngest(
+      postReq({ token: VALID_TOKEN, text: "Paid 250 EGP for lunch" }),
+      makeDeps({
+        getPushTokens: () => Promise.resolve([TOKEN_A, TOKEN_B]),
+        sendPush: (msgs) => {
+          // Sanity: messages must be in [TOKEN_A, TOKEN_B] order for this
+          // regression test to actually prove index pairing.
+          assertEquals(msgs.map((m) => m.to), [TOKEN_A, TOKEN_B]);
+          return Promise.resolve([
+            { status: "ok", id: "ticket-a" },
+            { status: "error", message: "not registered", details: { error: "DeviceNotRegistered" } },
+          ]);
+        },
+        deletePushToken: (token) => {
+          deletedToken = token;
+          resolveDelete();
+          return Promise.resolve();
+        },
+      }),
+    );
+
+    assertEquals(res.status, 200);
+    await deleteDone;
+    assertEquals(deletedToken, TOKEN_B, "the SECOND token's ticket errored, so it must be the one deleted");
   },
 );
 
@@ -994,7 +1149,7 @@ Deno.test(
         getPushTokens: () => Promise.resolve(["ExponentPushToken[xxx]"]),
         sendPush: () => {
           sendPushCalled = true;
-          return Promise.resolve();
+          return Promise.resolve([]);
         },
       }),
     );
