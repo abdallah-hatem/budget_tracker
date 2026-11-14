@@ -58,7 +58,11 @@ function BudgetsContent() {
   // Seed the initial selection from the full (unfiltered) list; keepSlug below
   // then protects it in allExpenseCategories even if it happens to be hidden.
   const [categorySlug, setCategorySlug] = useState(expenseCategories()[0]?.slug ?? 'food');
-  const allExpenseCategories = useVisibleCategories('expense', categorySlug);
+  // "Don't count in totals" categories never count toward a budget, so a
+  // budget on one would sit at zero forever — keep them out of this picker.
+  const allExpenseCategories = useVisibleCategories('expense', categorySlug).filter(
+    (c) => !c.exclude_from_totals || c.slug === categorySlug,
+  );
   const [period, setPeriod] = useState<BudgetPeriod>('monthly');
   const [amount, setAmount] = useState('');
   const [warnPct, setWarnPct] = useState('80');

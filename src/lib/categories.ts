@@ -1,7 +1,7 @@
 // src/lib/categories.ts — in-app mirror of supabase/seed.sql (kept in sync by tests).
 // IMPORTANT: This list MUST stay in sync with supabase/seed.sql and
 // supabase/functions/_shared/categories.ts. The unit test guards this contract.
-import type { Category } from '../types';
+import type { Category, Transaction } from '../types';
 
 export const CATEGORIES: Category[] = [
   // Expense
@@ -40,6 +40,10 @@ function indexBySlug(list: Category[]): Record<string, Category> {
 
 let bySlug: Record<string, Category> = indexBySlug(CATEGORIES);
 
+// Slugs of custom categories flagged "Don't count in totals". Rebuilt whenever
+// the registry changes so the per-transaction check below is a Set lookup.
+let excludedSlugs: ReadonlySet<string> = new Set();
+
 // The registry is a mutable module-level store read during render by slug-based
 // lookups. Because the user's custom categories load asynchronously, components
 // must re-render when it changes — otherwise a custom slug renders as its raw
@@ -68,7 +72,32 @@ export function getCategoriesVersion(): number {
 export function setCustomCategories(list: Category[]): void {
   customCategories = list;
   bySlug = indexBySlug([...CATEGORIES, ...list]);
+  excludedSlugs = new Set(list.filter((c) => c.exclude_from_totals === true).map((c) => c.slug));
   emitChange();
+}
+
+/** Slugs of the registered custom categories flagged "Don't count in totals". */
+export function excludedFromTotalsSlugs(): ReadonlySet<string> {
+  return excludedSlugs;
+}
+
+/**
+ * The single "does this transaction count toward money totals?" rule shared by
+ * the dashboard, statistics, budgets and the widget. False for one side of a
+ * matched internal transfer and for a category flagged "Don't count in totals"
+ * — both are money moved, not spent or earned. Such rows still show in lists;
+ * only aggregation skips them. The one exception is a synthetic gain row
+ * (`is_recognized_gain`, from src/features/categories/gains.ts): the part of
+ * a flagged category's returns above what was paid in counts as income.
+ * `excluded` defaults to the live registry.
+ */
+export function countsInTotals(
+  txn: Pick<Transaction, 'category_slug' | 'is_internal_transfer' | 'is_recognized_gain'>,
+  excluded: ReadonlySet<string> = excludedSlugs,
+): boolean {
+  if (txn.is_recognized_gain) return true;
+  if (txn.is_internal_transfer) return false;
+  return !excluded.has(txn.category_slug);
 }
 
 /** Drop all custom categories (sign-out / tests). */

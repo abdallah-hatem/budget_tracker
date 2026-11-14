@@ -19,6 +19,7 @@ function makeDeps(over: Partial<BudgetCheckDeps> = {}): BudgetCheckDeps {
     getPushTokens: () => Promise.resolve(["ExponentPushToken[x]"]),
     sendPush: () => Promise.resolve(),
     getCategoryLabels: () => Promise.resolve({}),
+    getExcludedCategorySlugs: () => Promise.resolve([]),
     ...over,
   };
 }
@@ -348,4 +349,67 @@ Deno.test("recap: lines are ordered highest-percentage-first", async () => {
     },
   }));
   assertEquals(recordedMeta?.lines, ["bills 90%", "transport 30%", "food 5%"]);
+});
+
+// --- "Don't count in totals" categories -----------------------------------
+// A flagged (exclude_from_totals) category's spend must never push a budget
+// over its limit — neither the overall budget nor a budget on that category —
+// and must not feed the spike/frequency insights.
+
+Deno.test("exclude_from_totals: a flagged expense does not push the OVERALL budget over its limit", async () => {
+  let recorded: Array<{ kind: string }> = [];
+  await handleBudgetCheck(post(), makeDeps({
+    listBudgets: () => Promise.resolve([
+      { id: "o", scope: "overall", category_slug: null, period: "monthly", amount: 1000, warn_pct: 80 },
+    ]),
+    // 100k investment + 300 food. Without the exclusion this is "exceeded".
+    getCycleSpend: () => Promise.resolve({ overall: 100_300, byCategory: { c_invest: 100_000, food: 300 } }),
+    getExcludedCategorySlugs: () => Promise.resolve(["c_invest"]),
+    recordAlerts: (_u, rows) => { recorded = rows as Array<{ kind: string }>; return Promise.resolve(); },
+  }));
+  assertEquals(recorded, []);
+});
+
+Deno.test("exclude_from_totals: a budget ON a flagged category never fires", async () => {
+  let pushed = false;
+  await handleBudgetCheck(post(), makeDeps({
+    listBudgets: () => Promise.resolve([
+      { id: "c", scope: "category", category_slug: "c_invest", period: "monthly", amount: 1000, warn_pct: 80 },
+    ]),
+    getCycleSpend: () => Promise.resolve({ overall: 100_000, byCategory: { c_invest: 100_000 } }),
+    getExcludedCategorySlugs: () => Promise.resolve(["c_invest"]),
+    sendPush: () => { pushed = true; return Promise.resolve(); },
+  }));
+  assertEquals(pushed, false);
+});
+
+Deno.test("exclude_from_totals: flagged categories produce no spike insight", async () => {
+  let recorded: Array<{ kind: string }> = [];
+  await handleBudgetCheck(post(), makeDeps({
+    listBudgets: () => Promise.resolve([]),
+    getCategoryHistory: () => Promise.resolve([
+      { categorySlug: "c_invest", cycleSpend: 100_000, avg3mMonthly: 1000, weekCount: 0, avgWeekCount: 0 },
+    ]),
+    getExcludedCategorySlugs: () => Promise.resolve(["c_invest"]),
+    recordAlerts: (_u, rows) => { recorded = rows as Array<{ kind: string }>; return Promise.resolve(); },
+  }));
+  assertEquals(recorded, []);
+});
+
+Deno.test("exclude_from_totals: unflagged spend still fires exactly as before", async () => {
+  let recorded: Array<{ kind: string; meta: { spend: number } }> = [];
+  await handleBudgetCheck(post(), makeDeps({
+    listBudgets: () => Promise.resolve([
+      { id: "o", scope: "overall", category_slug: null, period: "monthly", amount: 1000, warn_pct: 80 },
+    ]),
+    getCycleSpend: () => Promise.resolve({ overall: 101_200, byCategory: { c_invest: 100_000, food: 1_200 } }),
+    getExcludedCategorySlugs: () => Promise.resolve(["c_invest"]),
+    recordAlerts: (_u, rows) => {
+      recorded = rows as unknown as Array<{ kind: string; meta: { spend: number } }>;
+      return Promise.resolve();
+    },
+  }));
+  assertEquals(recorded.length, 1);
+  assertEquals(recorded[0].kind, "exceeded");
+  assertEquals(recorded[0].meta.spend, 1_200);
 });

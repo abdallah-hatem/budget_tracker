@@ -16,6 +16,12 @@ export interface Category {
   sort_order: number;
   /** Owner of a custom category. Absent/null on the built-in (global) ones. */
   user_id?: string | null;
+  /**
+   * "Don't count in totals": money that is moved, not spent or earned (e.g. an
+   * investment). Its transactions stay in every list but are left out of
+   * totals, stats, budgets and the widget. Custom categories only.
+   */
+  exclude_from_totals?: boolean;
 }
 
 export interface Transaction {
@@ -35,6 +41,12 @@ export interface Transaction {
   transfer_reference?: string | null;
   /** Matched internal transfer rows are excluded from financial totals. */
   is_internal_transfer?: boolean;
+  /**
+   * CLIENT-ONLY, never stored: marks a synthetic income row carrying the gain
+   * recognised on a "Don't count in totals" category (see
+   * src/features/categories/gains.ts). Fed to aggregators, never to lists.
+   */
+  is_recognized_gain?: boolean;
   occurred_at: string;
   created_at: string;
 }
@@ -70,7 +82,12 @@ export interface ParsedTransaction {
 // default account when omitted; callers may still set it explicitly.
 export type NewTransaction = Omit<
   Transaction,
-  'id' | 'created_at' | 'account_id' | 'transfer_reference' | 'is_internal_transfer'
+  | 'id'
+  | 'created_at'
+  | 'account_id'
+  | 'transfer_reference'
+  | 'is_internal_transfer'
+  | 'is_recognized_gain'
 > & {
   account_id?: string | null;
 };

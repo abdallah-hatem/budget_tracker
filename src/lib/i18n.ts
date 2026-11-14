@@ -96,6 +96,18 @@ export const STRINGS: Record<string, { en: string; ar: string }> = {
     en: 'Delete this category? Its transactions move to Other.',
     ar: 'حذف هذا التصنيف؟ ستنتقل معاملاته إلى «أخرى».',
   },
+  'cat.excludeFromTotals': { en: "Don't count in totals", ar: 'لا تُحتسب في الإجماليات' },
+  'cat.excludeFromTotals.hint': {
+    en: 'For money you move, like investments or savings — it stays in your list.',
+    ar: 'للأموال التي تنقلها، مثل الاستثمارات أو المدخرات — تبقى في قائمتك.',
+  },
+  'cat.notCountedBadge': { en: 'Not counted', ar: 'غير محتسب' },
+  'notCounted.title': { en: 'Not counted', ar: 'غير محتسب' },
+  'notCounted.out': { en: 'out', ar: 'خرج' },
+  'notCounted.back': { en: 'back', ar: 'عاد' },
+  'notCounted.gain': { en: 'gain', ar: 'ربح' },
+  'notCounted.invested': { en: 'still invested', ar: 'لا يزال مستثمرًا' },
+  'notCounted.include': { en: 'Include not-counted', ar: 'تضمين غير المحتسب' },
   'cat.hide': { en: 'Hide', ar: 'إخفاء' },
   'cat.hidden': { en: 'Hidden:', ar: 'مخفي:' },
   'cat.hideHomePrompt': {

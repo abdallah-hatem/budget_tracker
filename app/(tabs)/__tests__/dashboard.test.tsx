@@ -1,7 +1,12 @@
 import React from 'react';
-import { render, screen, fireEvent } from '@testing-library/react-native';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react-native';
 import Dashboard from '../index';
 import type { Transaction } from '../../../src/types';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import {
+  getIncludeNotCounted,
+  resetIncludeNotCountedCache,
+} from '../../../src/features/dashboard/includeNotCounted';
 
 jest.mock('expo-router', () => {
   const { useEffect } = require('react');
@@ -188,5 +193,58 @@ describe('Dashboard', () => {
     // useFocusEffect mock immediately invokes the callback, so refresh should
     // have been called at least once by the focus handler.
     expect(refresh).toHaveBeenCalled();
+  });
+
+  describe('"Don\'t count in totals"', () => {
+    const withNotCounted = (notCounted: unknown) => {
+      const base = mockSummary.getMockImplementation()?.() ?? mockSummary();
+      mockSummary.mockReturnValue({ ...base, notCounted });
+    };
+
+    beforeEach(async () => {
+      await AsyncStorage.clear();
+      resetIncludeNotCountedCache();
+    });
+
+    it('hides the include switch and the Not counted card when the month has no flagged rows', () => {
+      withNotCounted(null);
+      render(<Dashboard />);
+      expect(screen.queryByTestId('include-not-counted')).toBeNull();
+      expect(screen.queryByTestId('not-counted-card')).toBeNull();
+    });
+
+    it('shows the switch and the Not counted line (out · back · gain, still invested)', () => {
+      withNotCounted({ out: 100000, back: 120000, gain: 20000, invested: 5000 });
+      render(<Dashboard />);
+      expect(screen.getByTestId('include-not-counted')).toBeTruthy();
+      expect(screen.getByText('Include not-counted')).toBeTruthy();
+      expect(screen.getByTestId('not-counted-card')).toBeTruthy();
+      expect(screen.getByText('Not counted')).toBeTruthy();
+      expect(screen.getByTestId('not-counted-out')).toBeTruthy();
+      expect(screen.getByTestId('not-counted-back')).toBeTruthy();
+      expect(screen.getByTestId('not-counted-gain')).toBeTruthy();
+      expect(screen.getByText('still invested')).toBeTruthy();
+    });
+
+    it('omits gain and still-invested when they are zero', () => {
+      withNotCounted({ out: 100000, back: 0, gain: 0, invested: 0 });
+      render(<Dashboard />);
+      expect(screen.getByTestId('not-counted-out')).toBeTruthy();
+      expect(screen.queryByTestId('not-counted-back')).toBeNull();
+      expect(screen.queryByTestId('not-counted-gain')).toBeNull();
+      expect(screen.queryByTestId('not-counted-invested')).toBeNull();
+    });
+
+    it('tapping the switch asks useMonthSummary for raw totals and persists the choice', async () => {
+      withNotCounted({ out: 100000, back: 0, gain: 0, invested: 0 });
+      render(<Dashboard />);
+      expect(mockSummary).toHaveBeenLastCalledWith(undefined, { includeNotCounted: false });
+      fireEvent.press(screen.getByTestId('include-not-counted'));
+      await waitFor(() =>
+        expect(mockSummary).toHaveBeenLastCalledWith(undefined, { includeNotCounted: true }),
+      );
+      resetIncludeNotCountedCache();
+      expect(await getIncludeNotCounted()).toBe(true);
+    });
   });
 });

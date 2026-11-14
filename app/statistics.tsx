@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
 import { useRouter } from 'expo-router';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
@@ -8,6 +8,9 @@ import { useSession } from '@/src/features/auth/SessionProvider';
 import { useTransactions } from '@/src/features/transactions/useTransactions';
 import { useRefetchOnTxnChange } from '@/src/features/sync/dataSync';
 import { summarize } from '@/src/features/dashboard/summary';
+import { useFlaggedHistory } from '@/src/features/categories/useFlaggedHistory';
+import { useCategoriesVersion } from '@/src/features/categories/useCategoriesVersion';
+import { gainTransactions } from '@/src/features/categories/gains';
 import { MonthStartProvider, useMonthStart } from '@/src/features/dashboard/MonthStartProvider';
 import { useAmountsHidden } from '@/src/features/privacy/useAmountsHidden';
 import { categoryStyle } from '@/src/lib/categoryStyle';
@@ -68,8 +71,22 @@ function StatisticsContent() {
     () => ({ from, to, status: 'confirmed' as const }),
     [from, to],
   );
-  const { data, loading, refresh } = useTransactions(filter);
+  const { data: rangeRows, loading, refresh: refreshRange } = useTransactions(filter);
+  // Gains on "Don't count in totals" categories need those categories' full
+  // history; the synthetic gain rows inside the range join the aggregation as
+  // income attributed to the flagged category. Never shown as list rows.
+  const history = useFlaggedHistory();
+  const refreshHistory = history.refresh;
+  const refresh = useCallback(async () => {
+    await Promise.all([refreshRange(), refreshHistory()]);
+  }, [refreshRange, refreshHistory]);
   useRefetchOnTxnChange(refresh);
+  const categoriesVersion = useCategoriesVersion();
+  const data = useMemo(
+    () => [...rangeRows, ...gainTransactions(history.data, { from, to })],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [rangeRows, history.data, from, to, categoriesVersion],
+  );
 
   const summary = useMemo(() => summarize(data), [data]);
   const byCategory = type === 'expense' ? summary.expenseByCategory : summary.incomeByCategory;

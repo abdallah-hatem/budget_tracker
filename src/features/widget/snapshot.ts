@@ -4,6 +4,7 @@ import { categoryStyle } from '../../lib/categoryStyle';
 import { formatMoneyCompact } from '../../lib/money';
 import { localDayKey } from '../../lib/day';
 import { isRTL } from '../../lib/i18n';
+import { countsInTotals } from '../../lib/categories';
 import type { Locale, Transaction } from '../../types';
 
 /** One category bar in the widget. */
@@ -62,7 +63,7 @@ export function buildWidgetSnapshot(args: {
     .filter(
       (t) =>
         t.status === 'confirmed' &&
-        !t.is_internal_transfer &&
+        countsInTotals(t) &&
         t.type === 'expense' &&
         !hidden?.has(t.category_slug) &&
         localDayKey(t.occurred_at) === todayKey,

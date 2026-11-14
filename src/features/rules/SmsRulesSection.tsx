@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { View, Text, TextInput, ScrollView, Keyboard } from 'react-native';
 import { Card, CollapsibleCard, SectionLabel, CategoryAvatar, PressableScale } from '../../ui';
 import { expenseCategories, incomeCategories } from '../../lib/categories';
-import { useVisibleCategories } from '../categories/hiddenCategories';
+import { useVisibleCategories, uniqueBySlug } from '../categories/hiddenCategories';
 import { categoryLabel } from '../transactions/display';
 import { t, isRTL } from '../../lib/i18n';
 import { FONT } from '../../lib/font';
@@ -52,7 +52,7 @@ export function SmsRulesSection({
   const [note, setNote] = useState('');
   const expenseCats = useVisibleCategories('expense', categorySlug);
   const incomeCats = useVisibleCategories('income', categorySlug);
-  const ALL_CATEGORIES = [...expenseCats, ...incomeCats];
+  const ALL_CATEGORIES = uniqueBySlug([...expenseCats, ...incomeCats]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 

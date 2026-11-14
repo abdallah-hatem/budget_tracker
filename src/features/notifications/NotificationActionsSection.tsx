@@ -8,7 +8,7 @@ import {
   subscribeCategories,
   getCategoriesVersion,
 } from '../../lib/categories';
-import { useVisibleCategories } from '../categories/hiddenCategories';
+import { useVisibleCategories, uniqueBySlug } from '../categories/hiddenCategories';
 import { categoryLabel } from '../transactions/display';
 import { t, isRTL } from '../../lib/i18n';
 import { FONT } from '../../lib/font';
@@ -48,7 +48,7 @@ export function NotificationActionsSection({ locale }: { locale: Locale }) {
   const [note, setNote] = useState('');
   const expenseCats = useVisibleCategories('expense', categorySlug);
   const incomeCats = useVisibleCategories('income', categorySlug);
-  const allCategories = [...expenseCats, ...incomeCats];
+  const allCategories = uniqueBySlug([...expenseCats, ...incomeCats]);
 
   useEffect(() => {
     getQuickActions().then(setActions).catch(() => {});

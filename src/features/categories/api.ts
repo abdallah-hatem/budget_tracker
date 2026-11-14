@@ -1,7 +1,7 @@
 import { supabase } from '../../lib/supabase';
 import type { Category, CategoryKind } from '../../types';
 
-const COLS = 'slug, name_en, name_ar, kind, icon, color, sort_order, user_id';
+const COLS = 'slug, name_en, name_ar, kind, icon, color, sort_order, user_id, exclude_from_totals';
 
 /** Custom categories owned by the signed-in user, in display order. */
 export async function listCustomCategories(): Promise<Category[]> {
@@ -22,6 +22,8 @@ export interface NewCustomCategory {
   kind: CategoryKind;
   icon: string;
   color: string;
+  /** "Don't count in totals" — money moved, not spent/earned. */
+  exclude_from_totals?: boolean;
 }
 
 // Custom categories sort after the built-ins (which are < 1000).
@@ -52,6 +54,7 @@ export async function createCustomCategory(input: NewCustomCategory): Promise<vo
     icon: input.icon,
     color: input.color,
     sort_order,
+    exclude_from_totals: input.exclude_from_totals === true,
   });
   if (error) throw new Error(error.message);
 }
@@ -69,6 +72,7 @@ export async function updateCustomCategory(
   if (patch.kind !== undefined) row.kind = patch.kind;
   if (patch.icon !== undefined) row.icon = patch.icon;
   if (patch.color !== undefined) row.color = patch.color;
+  if (patch.exclude_from_totals !== undefined) row.exclude_from_totals = patch.exclude_from_totals;
   if (Object.keys(row).length === 0) return;
   const { error } = await supabase.from('categories').update(row).eq('slug', slug);
   if (error) throw new Error(error.message);

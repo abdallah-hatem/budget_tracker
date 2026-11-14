@@ -5,6 +5,8 @@ import { monthlyCycle, weeklyCycle } from './cycles';
 import type { Budget, BudgetProgress } from './types';
 import { useTransactions } from '@/src/features/transactions/useTransactions';
 import { useMonthStart } from '@/src/features/dashboard/MonthStartProvider';
+import { useCategoriesVersion } from '@/src/features/categories/useCategoriesVersion';
+import { countsInTotals } from '@/src/lib/categories';
 
 /**
  * Loads budgets and pairs each with its cycle-to-date spend. Spend counts only
@@ -59,6 +61,8 @@ export function useBudgets(): {
     return () => clearInterval(timer);
   }, []);
 
+  // Recompute when a category's "Don't count in totals" flag changes.
+  const categoriesVersion = useCategoriesVersion();
   const progress = useMemo(() => {
     const monthCycle = monthlyCycle(now, startDay);
     const weekCycle = weeklyCycle(now);
@@ -66,7 +70,7 @@ export function useBudgets(): {
       const cycle = b.period === 'weekly' ? weekCycle : monthCycle;
       let spent = 0;
       for (const t of txns ?? []) {
-        if (t.type !== 'expense' || t.status !== 'confirmed' || t.is_internal_transfer) continue;
+        if (t.type !== 'expense' || t.status !== 'confirmed' || !countsInTotals(t)) continue;
         if (new Date(t.occurred_at) < cycle.start) continue;
         if (b.scope === 'category' && t.category_slug !== b.category_slug) continue;
         spent += t.amount;
@@ -80,7 +84,7 @@ export function useBudgets(): {
         },
       };
     });
-  }, [budgets, txns, now, startDay]);
+  }, [budgets, txns, now, startDay, categoriesVersion]);
 
   return { progress, loading, refresh };
 }

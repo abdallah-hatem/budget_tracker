@@ -6,6 +6,8 @@ export interface TransactionFilter {
   from?: string;          // ISO-8601, inclusive lower bound on occurred_at
   to?: string;            // ISO-8601, exclusive upper bound on occurred_at
   category_slug?: string;
+  /** Restrict to any of these categories (an empty list matches nothing). */
+  category_slugs?: string[];
   status?: TxnStatus;
   type?: TxnType;         // 'expense' | 'income'
 }
@@ -77,9 +79,13 @@ export async function deleteTransaction(id: string): Promise<void> {
 export async function listTransactions(
   filter: TransactionFilter,
 ): Promise<Transaction[]> {
+  if (filter.category_slugs && filter.category_slugs.length === 0) return [];
   let query = supabase.from('transactions').select('*');
   if (filter.category_slug) {
     query = query.eq('category_slug', filter.category_slug);
+  }
+  if (filter.category_slugs) {
+    query = query.in('category_slug', filter.category_slugs);
   }
   if (filter.type) {
     query = query.eq('type', filter.type);

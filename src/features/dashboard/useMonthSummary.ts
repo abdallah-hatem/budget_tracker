@@ -1,14 +1,22 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTransactions } from '../transactions/useTransactions';
-import { summarize, type Summary } from './summary';
+import { summarize, notCountedTotals, type NotCounted, type Summary } from './summary';
+import { useFlaggedHistory } from '../categories/useFlaggedHistory';
+import { useCategoriesVersion } from '../categories/useCategoriesVersion';
+import { gainTransactions, investedAsOf } from '../categories/gains';
 import { monthRange, addMonth, currentMonthKey, type MonthKey } from './monthRange';
 import { useMonthStart } from './MonthStartProvider';
 import { useHiddenCategories } from '../categories/HiddenCategoriesProvider';
 import type { Transaction } from '../../types';
 
+const NO_EXCLUSIONS: ReadonlySet<string> = new Set();
+
 export interface UseMonthSummaryResult {
   monthKey: MonthKey;
   summary: Summary;
+  /** "Don't count in totals" money this month; null when there is none. */
+  notCounted: NotCounted | null;
+  /** The month's REAL rows (flagged categories included) — for lists. */
   transactions: Transaction[];
   loading: boolean;
   error: Error | null;
@@ -22,8 +30,13 @@ export interface UseMonthSummaryResult {
 /**
  * Loads the given month's confirmed transactions and folds them through
  * summarize(). `initialMonth` defaults to the current calendar month.
+ * `includeNotCounted` (the dashboard switch) counts "Don't count in totals"
+ * categories at face value instead of applying their rules.
  */
-export function useMonthSummary(initialMonth?: MonthKey): UseMonthSummaryResult {
+export function useMonthSummary(
+  initialMonth?: MonthKey,
+  { includeNotCounted = false }: { includeNotCounted?: boolean } = {},
+): UseMonthSummaryResult {
   const { startDay } = useMonthStart();
   const [monthKey, setMonthKey] = useState<MonthKey>(
     () => initialMonth ?? currentMonthKey(new Date(), startDay)
@@ -44,10 +57,45 @@ export function useMonthSummary(initialMonth?: MonthKey): UseMonthSummaryResult 
     return { from, to, status: 'confirmed' as const };
   }, [monthKey, startDay]);
 
-  const { data, loading, error, refresh } = useTransactions(filter);
+  const { data, loading, error, refresh: refreshMonth } = useTransactions(filter);
 
+  // Gains on "Don't count in totals" categories depend on their full history,
+  // not just this month's rows — fetched separately (no request when none).
+  const history = useFlaggedHistory();
+  const refreshHistory = history.refresh;
+  const refresh = useCallback(async () => {
+    await Promise.all([refreshMonth(), refreshHistory()]);
+  }, [refreshMonth, refreshHistory]);
+
+  // Flag toggles live in the category registry, not in `data`.
+  const categoriesVersion = useCategoriesVersion();
   const { hidden } = useHiddenCategories();
-  const summary = useMemo(() => summarize(data, hidden), [data, hidden]);
+  const monthGains = useMemo(
+    () => gainTransactions(history.data, { from: filter.from, to: filter.to }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [history.data, filter.from, filter.to, categoriesVersion],
+  );
+  // OFF (default): the "Don't count in totals" rules + recognised gain.
+  // ON: raw face-value totals, as before the feature (no gain rows — the
+  // returns themselves already count as income).
+  const summary = useMemo(
+    () =>
+      includeNotCounted
+        ? summarize(data, hidden, NO_EXCLUSIONS)
+        : summarize([...data, ...monthGains], hidden),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [data, monthGains, hidden, categoriesVersion, includeNotCounted],
+  );
+  const notCounted = useMemo(
+    () =>
+      notCountedTotals(data, {
+        hidden,
+        gains: monthGains,
+        invested: investedAsOf(history.data, filter.to),
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [data, monthGains, hidden, history.data, filter.to, categoriesVersion],
+  );
 
   const prevMonth = useCallback(() => { userNavigated.current = true; setMonthKey((k) => addMonth(k, -1)); }, []);
   const nextMonth = useCallback(() => { userNavigated.current = true; setMonthKey((k) => addMonth(k, 1)); }, []);
@@ -56,6 +104,7 @@ export function useMonthSummary(initialMonth?: MonthKey): UseMonthSummaryResult 
   return {
     monthKey,
     summary,
+    notCounted,
     transactions: data,
     loading,
     error,

@@ -7,6 +7,7 @@ import { summarize } from '../dashboard/summary';
 import { monthRange, currentMonthKey } from '../dashboard/monthRange';
 import { useMonthStart } from '../dashboard/MonthStartProvider';
 import { useHiddenCategories } from '../categories/HiddenCategoriesProvider';
+import { useCategoriesVersion } from '../categories/useCategoriesVersion';
 import { buildWidgetSnapshot, WIDGET_SNAPSHOT_KEY, type WidgetSnapshot } from './snapshot';
 import type { Locale } from '../../types';
 
@@ -59,6 +60,7 @@ export function useWidgetSync(): void {
   const locale: Locale = (profile?.locale as Locale) ?? 'en';
   const { startDay } = useMonthStart();
   const { hidden } = useHiddenCategories();
+  const categoriesVersion = useCategoriesVersion();
 
   // Always the CURRENT financial month (honouring the user's start-of-month day).
   const filter = useMemo(() => {
@@ -77,7 +79,8 @@ export function useWidgetSync(): void {
     writeWidgetSnapshot(
       buildWidgetSnapshot({ summary: summarize(data, hidden), transactions: data, locale, now: new Date(), hidden }),
     );
-  }, [data, loading, error, locale, user, hidden]);
+    // categoriesVersion: re-write when a "Don't count in totals" flag changes.
+  }, [data, loading, error, locale, user, hidden, categoriesVersion]);
 
   // Keep it fresh: refetch the current month whenever the app comes to the
   // foreground, so the widget reflects new spend even if nothing changed in-app.

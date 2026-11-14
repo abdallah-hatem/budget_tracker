@@ -1,4 +1,5 @@
 import type { Transaction, TxnType } from '../../types';
+import { countsInTotals } from '../../lib/categories';
 import { currentMonthKey } from '../dashboard/monthRange';
 
 /** A category and its summed total. */
@@ -45,7 +46,7 @@ export function computeStats(
   const rows = txns.filter(
     (t) =>
       t.status === 'confirmed' &&
-      !t.is_internal_transfer &&
+      countsInTotals(t) &&
       t.type === type &&
       (!categorySlug || t.category_slug === categorySlug),
   );

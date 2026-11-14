@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { View, TextInput, ScrollView, TouchableOpacity, Alert, ActivityIndicator } from 'react-native';
+import { View, TextInput, ScrollView, Switch, TouchableOpacity, Alert, ActivityIndicator } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { CollapsibleCard, AppText, Pill, PressableScale, CategoryAvatar } from '../../ui';
 import { t, isRTL } from '../../lib/i18n';
@@ -30,6 +30,7 @@ export function CategoriesSection({ locale }: { locale: Locale }) {
   const [kind, setKind] = useState<CategoryKind>('expense');
   const [icon, setIcon] = useState<string>(DEFAULT_CATEGORY_ICON);
   const [color, setColor] = useState<string>(DEFAULT_CATEGORY_COLOR);
+  const [excludeFromTotals, setExcludeFromTotals] = useState(false);
   const [busy, setBusy] = useState(false);
 
   function openAdd() {
@@ -38,6 +39,7 @@ export function CategoriesSection({ locale }: { locale: Locale }) {
     setKind('expense');
     setIcon(DEFAULT_CATEGORY_ICON);
     setColor(DEFAULT_CATEGORY_COLOR);
+    setExcludeFromTotals(false);
     setFormOpen(true);
   }
   function openEdit(c: Category) {
@@ -46,6 +48,7 @@ export function CategoriesSection({ locale }: { locale: Locale }) {
     setKind(c.kind);
     setIcon(c.icon || DEFAULT_CATEGORY_ICON);
     setColor(c.color || DEFAULT_CATEGORY_COLOR);
+    setExcludeFromTotals(c.exclude_from_totals === true);
     setFormOpen(true);
   }
 
@@ -53,8 +56,9 @@ export function CategoriesSection({ locale }: { locale: Locale }) {
     if (!name.trim() || busy) return;
     setBusy(true);
     try {
-      if (editSlug) await updateCustomCategory(editSlug, { name, kind, icon, color });
-      else await createCustomCategory({ name, kind, icon, color });
+      const fields = { name, kind, icon, color, exclude_from_totals: excludeFromTotals };
+      if (editSlug) await updateCustomCategory(editSlug, fields);
+      else await createCustomCategory(fields);
       await refresh();
       setFormOpen(false);
     } catch (e) {
@@ -111,6 +115,7 @@ export function CategoriesSection({ locale }: { locale: Locale }) {
                   </AppText>
                   <AppText className="text-ink3" style={{ fontSize: 11, textAlign: align }}>
                     {t(c.kind, locale)}
+                    {c.exclude_from_totals ? ` · ${t('cat.notCountedBadge', locale)}` : ''}
                   </AppText>
                 </View>
               </View>
@@ -138,6 +143,8 @@ export function CategoriesSection({ locale }: { locale: Locale }) {
             setIcon={setIcon}
             color={color}
             setColor={setColor}
+            excludeFromTotals={excludeFromTotals}
+            setExcludeFromTotals={setExcludeFromTotals}
             busy={busy}
             onCancel={() => setFormOpen(false)}
             onSave={save}
@@ -202,6 +209,7 @@ interface FormProps {
   kind: CategoryKind; setKind: (v: CategoryKind) => void;
   icon: string; setIcon: (v: string) => void;
   color: string; setColor: (v: string) => void;
+  excludeFromTotals: boolean; setExcludeFromTotals: (v: boolean) => void;
   busy: boolean;
   onCancel: () => void;
   onSave: () => void;
@@ -262,6 +270,27 @@ function CategoryForm(p: FormProps) {
           />
         ))}
       </ScrollView>
+
+      {/* Don't count in totals */}
+      <View style={{ flexDirection: rtl ? 'row-reverse' : 'row', alignItems: 'center', gap: 12 }}>
+        <View style={{ flex: 1, gap: 2 }}>
+          <AppText weight="semibold" className="text-ink" style={{ fontSize: 14, textAlign: align }}>
+            {t('cat.excludeFromTotals', locale)}
+          </AppText>
+          <AppText className="text-ink3" style={{ fontSize: 11, lineHeight: 16, textAlign: align }}>
+            {t('cat.excludeFromTotals.hint', locale)}
+          </AppText>
+        </View>
+        <Switch
+          testID="cat-exclude-from-totals"
+          accessibilityLabel={t('cat.excludeFromTotals', locale)}
+          value={p.excludeFromTotals}
+          onValueChange={p.setExcludeFromTotals}
+          trackColor={{ false: '#1C2322', true: 'rgba(43,217,142,0.5)' }}
+          thumbColor={p.excludeFromTotals ? ACCENT : '#6B7672'}
+          ios_backgroundColor="#1C2322"
+        />
+      </View>
 
       {/* Actions */}
       <View style={{ flexDirection: rtl ? 'row-reverse' : 'row', gap: 10 }}>

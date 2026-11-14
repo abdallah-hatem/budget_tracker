@@ -129,6 +129,24 @@ export function useVisibleCategories(
   keepSlug?: string | null,
 ): Category[] {
   const hidden = useHiddenCategories();
-  const list = kind === 'income' ? incomeCategories() : expenseCategories();
-  return filterVisibleCategories(list, hidden, keepSlug);
+  return filterVisibleCategories(pickerCategories(kind), hidden, keepSlug);
+}
+
+/**
+ * The categories a picker of `kind` offers: that kind's list, plus any
+ * "Don't count in totals" category of the OTHER kind — money moved through
+ * such a category goes both ways (pay into an investment, get it back), so it
+ * must be pickable for both expenses and income, or a return can never be
+ * recorded against what was paid in.
+ */
+export function pickerCategories(kind: 'expense' | 'income'): Category[] {
+  const own = kind === 'income' ? incomeCategories() : expenseCategories();
+  const other = kind === 'income' ? expenseCategories() : incomeCategories();
+  return [...own, ...other.filter((c) => c.exclude_from_totals === true)];
+}
+
+/** De-duplicate by slug, keeping first occurrence (for merged expense+income lists). */
+export function uniqueBySlug(list: Category[]): Category[] {
+  const seen = new Set<string>();
+  return list.filter((c) => (seen.has(c.slug) ? false : (seen.add(c.slug), true)));
 }

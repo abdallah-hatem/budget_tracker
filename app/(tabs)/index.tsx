@@ -18,6 +18,12 @@ import { Skeleton } from '../../src/ui/Skeleton';
 import { ViewToggle } from '../../src/ui/ViewToggle';
 import { MonthPicker } from '../../src/ui/MonthPicker';
 import { useMonthSummary } from '../../src/features/dashboard/useMonthSummary';
+import { NotCountedCard } from '../../src/features/dashboard/NotCountedCard';
+import {
+  useIncludeNotCounted,
+  setIncludeNotCounted,
+} from '../../src/features/dashboard/includeNotCounted';
+import { Pill } from '../../src/ui/Pill';
 import { useTabPreload } from '../../src/hooks/useTabPreload';
 import { useAccountBalances } from '../../src/features/accounts/useAccountBalances';
 import { BudgetSummaryCard } from '../../src/features/budgets/BudgetSummaryCard';
@@ -83,8 +89,11 @@ export default function Dashboard() {
   // registry on first open (like the add-entry picker does).
   useTabPreload(['settings', 'pending']);
 
-  const { monthKey, summary, transactions, loading, prevMonth, nextMonth, goToMonth, refresh } =
-    useMonthSummary();
+  // "Include not-counted": dashboard-only switch between the "Don't count in
+  // totals" rules (off, default) and raw face-value totals (on).
+  const includeNotCounted = useIncludeNotCounted();
+  const { monthKey, summary, notCounted, transactions, loading, prevMonth, nextMonth, goToMonth, refresh } =
+    useMonthSummary(undefined, { includeNotCounted });
   const [pickerOpen, setPickerOpen] = useState(false);
   const { accounts, total: accountsTotal, refresh: refreshAccounts } = useAccountBalances();
 
@@ -271,6 +280,21 @@ export default function Dashboard() {
                 amount={viewTotal}
               />
             )}
+            {/* Only when this month has "Don't count in totals" rows. */}
+            {notCounted && (
+              <View style={{ alignItems: 'center', marginTop: 12 }}>
+                <Pill
+                  testID="include-not-counted"
+                  label={t('notCounted.include', locale)}
+                  icon={includeNotCounted ? 'checkbox-marked-circle-outline' : 'checkbox-blank-circle-outline'}
+                  active={includeNotCounted}
+                  onPress={() => {
+                    void Haptics.selectionAsync();
+                    void setIncludeNotCounted(!includeNotCounted);
+                  }}
+                />
+              </View>
+            )}
           </View>
         </Reveal>
 
@@ -278,6 +302,13 @@ export default function Dashboard() {
         <Reveal index={revealIndex++}>
           <BudgetSummaryCard locale={locale} />
         </Reveal>
+
+        {/* ── Not counted: "Don't count in totals" money this month ───── */}
+        {notCounted && (
+          <Reveal index={revealIndex++}>
+            <NotCountedCard value={notCounted} locale={locale} />
+          </Reveal>
+        )}
 
         {/* ── Accounts: live balances (all-time, not month-filtered) ──── */}
         {accounts.length > 0 && (

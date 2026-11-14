@@ -78,6 +78,29 @@ export interface BudgetCheckDeps {
    * by the caller (falls back to the raw slug), not by this dep.
    */
   getCategoryLabels: (userId: string, locale: string) => Promise<Record<string, string>>;
+  /**
+   * Slugs of this user's categories flagged "Don't count in totals"
+   * (categories.exclude_from_totals). Their spend is money moved, not spent,
+   * so it never counts toward a budget or an insight.
+   */
+  getExcludedCategorySlugs: (userId: string) => Promise<string[]>;
+}
+
+type CycleSpend = { overall: number; byCategory: Record<string, number> };
+
+/**
+ * Drop "Don't count in totals" categories from a cycle's spend: removed from
+ * byCategory and subtracted from overall (in integer cents). Pure.
+ */
+export function withoutExcluded(spend: CycleSpend, excluded: ReadonlySet<string>): CycleSpend {
+  if (excluded.size === 0) return spend;
+  let overallC = Math.round(spend.overall * 100);
+  const byCategory: Record<string, number> = {};
+  for (const [slug, amt] of Object.entries(spend.byCategory)) {
+    if (excluded.has(slug)) overallC -= Math.round(amt * 100);
+    else byCategory[slug] = amt;
+  }
+  return { overall: Math.max(0, overallC) / 100, byCategory };
 }
 
 // --- Bilingual copy table -----------------------------------------------
@@ -170,10 +193,16 @@ export async function handleBudgetCheck(
       const monthly = cycleFor("monthly", now, user.monthStartDay);
       const weekly = cycleFor("weekly", now, user.monthStartDay);
 
+      // "Don't count in totals" categories: money moved, not spent.
+      const excluded = new Set(await deps.getExcludedCategorySlugs(user.userId));
+
       // Spend per cycle kind — fetched once each, not per budget.
-      const monthlySpend = await deps.getCycleSpend(user.userId, monthly.start, monthly.end);
+      const monthlySpend = withoutExcluded(
+        await deps.getCycleSpend(user.userId, monthly.start, monthly.end),
+        excluded,
+      );
       const weeklySpend = budgets.some((b) => b.period === "weekly")
-        ? await deps.getCycleSpend(user.userId, weekly.start, weekly.end)
+        ? withoutExcluded(await deps.getCycleSpend(user.userId, weekly.start, weekly.end), excluded)
         : { overall: 0, byCategory: {} as Record<string, number> };
 
       const descriptors: Array<AlertDescriptor & { cycleKey: string }> = [];
@@ -188,7 +217,8 @@ export async function handleBudgetCheck(
         if (d) descriptors.push({ ...d, cycleKey: cycle.key });
       }
 
-      const history = await deps.getCategoryHistory(user.userId, monthly);
+      const history = (await deps.getCategoryHistory(user.userId, monthly))
+        .filter((h) => !excluded.has(h.categorySlug));
       for (const d of detectInsights(history, monthly)) {
         descriptors.push({ ...d, cycleKey: monthly.key });
       }
@@ -544,6 +574,19 @@ if (import.meta.main) {
         out[c.slug] = locale === "ar" ? c.name_ar : c.name_en;
       }
       return out;
+    },
+
+    async getExcludedCategorySlugs(userId) {
+      // Custom categories only: the flag lives on the user's own rows.
+      const { data, error } = await supabase
+        .from("categories")
+        .select("slug")
+        .eq("user_id", userId)
+        .eq("exclude_from_totals", true);
+      // Degrade to "nothing excluded" (e.g. column not migrated yet) rather
+      // than skipping this user's whole budget check.
+      if (error) return [];
+      return ((data ?? []) as { slug: string }[]).map((c) => c.slug);
     },
 
     async sendPush(messages) {

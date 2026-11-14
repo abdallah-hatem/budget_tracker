@@ -1,6 +1,8 @@
 import { renderHook, waitFor, act } from '@testing-library/react-native';
 import { useBudgets } from '../useBudgets';
 import type { Budget } from '../types';
+import type { Transaction } from '@/src/types';
+import { setCustomCategories, clearCustomCategories } from '@/src/lib/categories';
 
 // C1 regression coverage:
 //  1. the transaction filter useBudgets builds must have NO `to` upper bound
@@ -93,5 +95,51 @@ describe('useBudgets', () => {
     // refresh — a bare re-read of BUDGETS alone would leave `refresh()`
     // calling only listBudgets, which is exactly the bug being fixed.
     expect(mockRefreshTxns).toHaveBeenCalledTimes(1);
+  });
+
+  describe("Don't count in totals", () => {
+    const at = new Date().toISOString();
+    const txn = (id: string, category_slug: string, amount: number): Transaction => ({
+      id, user_id: 'u1', type: 'expense', amount, currency: 'EGP', category_slug,
+      note: null, raw_text: null, source: 'text', status: 'confirmed', confidence: null,
+      account_id: null, occurred_at: at, created_at: at,
+    });
+
+    beforeEach(() => {
+      setCustomCategories([
+        {
+          slug: 'c_invest', name_en: 'Invest', name_ar: 'Invest', kind: 'expense',
+          icon: 'cash', color: '#123456', sort_order: 1000, user_id: 'u1', exclude_from_totals: true,
+        },
+      ]);
+      mockUseTransactions.mockReturnValue({
+        data: [txn('inv', 'c_invest', 100000), txn('f', 'food', 300)],
+        loading: false,
+        error: null,
+        refresh: mockRefreshTxns,
+      });
+    });
+    afterEach(() => clearCustomCategories());
+
+    it('a flagged expense does not count toward an overall budget', async () => {
+      mockListBudgets.mockResolvedValue([budget({ id: 'o', scope: 'overall', amount: 1000 })]);
+      const { result } = renderHook(() => useBudgets());
+      await waitFor(() => expect(result.current.loading).toBe(false));
+      expect(result.current.progress).toHaveLength(1);
+      expect(result.current.progress[0].spent).toBe(300);
+      expect(result.current.progress[0].tone).toBe('ok');
+    });
+
+    it('a per-category budget on a flagged category stays at zero; unflagged unchanged', async () => {
+      mockListBudgets.mockResolvedValue([
+        budget({ id: 'c', scope: 'category', category_slug: 'c_invest', amount: 1000 }),
+        budget({ id: 'f', scope: 'category', category_slug: 'food', amount: 1000 }),
+      ]);
+      const { result } = renderHook(() => useBudgets());
+      await waitFor(() => expect(result.current.loading).toBe(false));
+      expect(result.current.progress).toHaveLength(2);
+      expect(result.current.progress[0].spent).toBe(0);
+      expect(result.current.progress[1].spent).toBe(300);
+    });
   });
 });
