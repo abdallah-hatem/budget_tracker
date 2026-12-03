@@ -59,11 +59,12 @@ export function monthlyBuckets(
   type: TxnType,
   maxMonths = 12,
   categorySlug?: string,
+  excluded?: ReadonlySet<string>,
 ): MonthBucket[] {
   const totals = new Map<string, number>();
   const keys = new Map<string, MonthKey>();
   for (const tx of txns) {
-    if (tx.status !== 'confirmed' || !countsInTotals(tx) || tx.type !== type) continue;
+    if (tx.status !== 'confirmed' || !countsInTotals(tx, excluded) || tx.type !== type) continue;
     if (categorySlug && tx.category_slug !== categorySlug) continue;
     const k = currentMonthKey(new Date(tx.occurred_at), startDay);
     const s = keyStr(k);

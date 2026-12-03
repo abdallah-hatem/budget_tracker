@@ -42,11 +42,12 @@ export function computeStats(
   type: TxnType,
   startDay: number,
   categorySlug?: string,
+  excluded?: ReadonlySet<string>,
 ): StatHighlights {
   const rows = txns.filter(
     (t) =>
       t.status === 'confirmed' &&
-      countsInTotals(t) &&
+      countsInTotals(t, excluded) &&
       t.type === type &&
       (!categorySlug || t.category_slug === categorySlug),
   );

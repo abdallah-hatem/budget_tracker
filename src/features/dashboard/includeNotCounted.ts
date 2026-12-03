@@ -4,8 +4,8 @@
  * OFF (default): the dashboard follows the "Don't count in totals" rules —
  * flagged outflows are not spending, only recognised gain counts as income.
  * ON: raw totals — every flagged transaction counted at face value, exactly as
- * before the feature existed. Dashboard only; statistics, budgets, the widget
- * and the server budget alerts always use the OFF rules.
+ * before the feature existed. Shared by the dashboard and Statistics; budgets,
+ * the widget and the server budget alerts always use the OFF rules.
  *
  * A per-device display preference, persisted in AsyncStorage with a
  * module-level cache + listener set — mirrors src/features/budgets/showOnHome.ts.

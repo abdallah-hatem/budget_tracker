@@ -79,6 +79,22 @@ describe('computeStats', () => {
     expect(s.count).toBe(1);
   });
 
+  it('leaves out a "Don\'t count in totals" category by default, counts it with no exclusions', () => {
+    const txns = [
+      tx('2026-11-03T12:00:00Z', 100, 'c_work'),
+      tx('2026-11-04T12:00:00Z', 80, 'food'),
+    ];
+    const flagged = new Set(['c_work']);
+    const off = computeStats(txns, 'expense', 1, undefined, flagged);
+    expect(off.total).toBe(80);
+    expect(off.categoryCount).toBe(1);
+    const on = computeStats(txns, 'expense', 1, undefined, new Set());
+    expect(on.total).toBe(180);
+    expect(on.highest).toEqual({ slug: 'c_work', total: 100 });
+    // Focusing the flagged category works once it is counted.
+    expect(computeStats(txns, 'expense', 1, 'c_work', new Set()).total).toBe(100);
+  });
+
   it('returns zeros for an empty set', () => {
     const s = computeStats([], 'expense', 1);
     expect(s.total).toBe(0);

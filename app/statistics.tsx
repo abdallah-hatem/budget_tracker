@@ -2,8 +2,9 @@ import React, { useCallback, useMemo, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
 import { useRouter } from 'expo-router';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
+import * as Haptics from 'expo-haptics';
 import { BarChart } from 'react-native-gifted-charts';
-import { Screen, Card, AppText, Money, SpendingDonut, CategoryAvatar, ViewToggle, EmptyState } from '@/src/ui';
+import { Screen, Card, AppText, Money, SpendingDonut, CategoryAvatar, ViewToggle, EmptyState, Pill } from '@/src/ui';
 import { useSession } from '@/src/features/auth/SessionProvider';
 import { useTransactions } from '@/src/features/transactions/useTransactions';
 import { useRefetchOnTxnChange } from '@/src/features/sync/dataSync';
@@ -11,6 +12,8 @@ import { summarize } from '@/src/features/dashboard/summary';
 import { useFlaggedHistory } from '@/src/features/categories/useFlaggedHistory';
 import { useCategoriesVersion } from '@/src/features/categories/useCategoriesVersion';
 import { gainTransactions } from '@/src/features/categories/gains';
+import { excludedFromTotalsSlugs } from '@/src/lib/categories';
+import { useIncludeNotCounted, setIncludeNotCounted } from '@/src/features/dashboard/includeNotCounted';
 import { MonthStartProvider, useMonthStart } from '@/src/features/dashboard/MonthStartProvider';
 import { useAmountsHidden } from '@/src/features/privacy/useAmountsHidden';
 import { categoryStyle } from '@/src/lib/categoryStyle';
@@ -27,6 +30,9 @@ import {
   type RangeKey,
 } from '@/src/features/stats/statsRanges';
 import { computeStats, type StatHighlights } from '@/src/features/stats/statsCompute';
+
+// Raw totals: no category is excluded (the "Include not-counted" switch).
+const NO_EXCLUSIONS: ReadonlySet<string> = new Set();
 
 const SURFACE = '#14191A';
 const OVERLAY = '#1C2322';
@@ -82,22 +88,35 @@ function StatisticsContent() {
   }, [refreshRange, refreshHistory]);
   useRefetchOnTxnChange(refresh);
   const categoriesVersion = useCategoriesVersion();
+  // Same switch as the dashboard: ON counts "Don't count in totals" categories
+  // at face value (no gain rows, or gain would be double-counted).
+  const includeNotCounted = useIncludeNotCounted();
+  const excluded = includeNotCounted ? NO_EXCLUSIONS : undefined;
   const data = useMemo(
-    () => [...rangeRows, ...gainTransactions(history.data, { from, to })],
+    () => (includeNotCounted ? rangeRows : [...rangeRows, ...gainTransactions(history.data, { from, to })]),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [rangeRows, history.data, from, to, categoriesVersion],
+    [rangeRows, history.data, from, to, categoriesVersion, includeNotCounted],
+  );
+  // The switch only matters when the range holds flagged rows.
+  const hasNotCounted = useMemo(
+    () => {
+      const flagged = excludedFromTotalsSlugs();
+      return rangeRows.some((r) => r.status === 'confirmed' && flagged.has(r.category_slug));
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [rangeRows, categoriesVersion],
   );
 
-  const summary = useMemo(() => summarize(data), [data]);
+  const summary = useMemo(() => summarize(data, undefined, excluded), [data, excluded]);
   const byCategory = type === 'expense' ? summary.expenseByCategory : summary.incomeByCategory;
   const typeTotal = type === 'expense' ? summary.expense : summary.income;
   const buckets = useMemo(
-    () => monthlyBuckets(data, startDay, type, 12, cat ?? undefined),
-    [data, startDay, type, cat],
+    () => monthlyBuckets(data, startDay, type, 12, cat ?? undefined, excluded),
+    [data, startDay, type, cat, excluded],
   );
   const stats = useMemo(
-    () => computeStats(data, type, startDay, cat ?? undefined),
-    [data, type, startDay, cat],
+    () => computeStats(data, type, startDay, cat ?? undefined, excluded),
+    [data, type, startDay, cat, excluded],
   );
 
   const changeType = (v: TxnType) => {
@@ -192,6 +211,20 @@ function StatisticsContent() {
               signed
             />
           </View>
+          {hasNotCounted && (
+            <View style={{ alignItems: 'center', marginTop: 2 }}>
+              <Pill
+                testID="stats-include-not-counted"
+                label={t('notCounted.include', locale)}
+                icon={includeNotCounted ? 'checkbox-marked-circle-outline' : 'checkbox-blank-circle-outline'}
+                active={includeNotCounted}
+                onPress={() => {
+                  void Haptics.selectionAsync();
+                  void setIncludeNotCounted(!includeNotCounted);
+                }}
+              />
+            </View>
+          )}
         </View>
 
         {showLoader ? (

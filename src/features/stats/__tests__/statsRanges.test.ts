@@ -94,6 +94,15 @@ describe('monthlyBuckets', () => {
     expect(b[0].total).toBe(80);
   });
 
+  it('skips "Don\'t count in totals" rows unless no categories are excluded', () => {
+    const txns = [tx('2026-11-15T12:00:00Z', 100), tx('2026-11-16T12:00:00Z', 30)];
+    txns[0].category_slug = 'c_work';
+    expect(monthlyBuckets(txns, 1, 'expense', 12, undefined, new Set(['c_work']))
+      .map((b) => b.total)).toEqual([30]);
+    expect(monthlyBuckets(txns, 1, 'expense', 12, undefined, new Set()).map((b) => b.total)).toEqual([130]);
+    expect(monthlyBuckets(txns, 1, 'expense', 12, 'c_work', new Set()).map((b) => b.total)).toEqual([100]);
+  });
+
   it('returns empty when nothing matches', () => {
     expect(monthlyBuckets([], 1, 'expense')).toEqual([]);
   });
