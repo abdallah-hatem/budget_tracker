@@ -77,6 +77,10 @@ alter table public.transactions
   add column if not exists loan_linked boolean not null default false,
   add column if not exists loan_original_category text;
 
+-- The loan screens insert rows without naming the user (like sms_rules); the
+-- owner-only RLS check then needs user_id filled from the caller's JWT.
+alter table public.transactions alter column user_id set default auth.uid();
+
 alter table public.transactions drop constraint if exists transactions_loan_fk;
 alter table public.transactions
   add constraint transactions_loan_fk foreign key (loan_id, user_id)
