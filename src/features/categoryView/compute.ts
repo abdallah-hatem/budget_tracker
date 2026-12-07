@@ -89,6 +89,24 @@ function effectiveBudget(category: CategoryInfo, budget: Budget | null | undefin
   return budget;
 }
 
+/**
+ * The budget as it applied to month `key`: a budget only exists from the
+ * financial month it was created in — earlier months never had one, so they
+ * show no budget and never count as over. (No created_at → always applied.)
+ */
+function budgetForMonth(b: Budget | null, key: MonthKey, startDay: number): Budget | null {
+  if (!b) return null;
+  if (!b.created_at) return b;
+  const since = currentMonthKey(new Date(b.created_at), startDay);
+  return monthDiff(since, key) >= 0 ? b : null;
+}
+
+/** First month from an explicit "first transaction" instant, when given. */
+function firstFrom(firstAt: string | null | undefined, startDay: number): MonthKey | null | undefined {
+  if (firstAt === undefined) return undefined;
+  return firstAt === null ? null : currentMonthKey(new Date(firstAt), startDay);
+}
+
 // ---------------------------------------------------------------------------
 // "Where it went": group by the transaction's note (merchant/description).
 // ---------------------------------------------------------------------------
@@ -206,6 +224,8 @@ export interface YearView {
   lowest: MonthTile | null;
   /** Months that reached/went over the budget; null without a budget. */
   overBudgetMonths: number | null;
+  /** Non-future months the budget applied to (the "of M" in "over in N of M"). */
+  budgetMonths: number;
   budgetAmount: number | null;
   /** Month index (0–11) selected when the screen opens. */
   defaultMonth: number;
@@ -222,6 +242,11 @@ export interface YearInput {
   startDay: number;
   now: Date;
   budget?: Budget | null;
+  /**
+   * occurred_at of the category's FIRST main-figure transaction, when `txns`
+   * is only a window of its history. Omit to derive it from `txns`.
+   */
+  firstAt?: string | null;
 }
 
 /** First month holding a main-figure row (across ALL history). */
@@ -234,12 +259,13 @@ function firstMonth(rows: Transaction[], startDay: number): MonthKey | null {
   return first;
 }
 
-export function computeYearView({ txns, category, year, startDay, now, budget }: YearInput): YearView {
+export function computeYearView({ txns, category, year, startDay, now, budget, firstAt }: YearInput): YearView {
   const mode = categoryMode(category);
   const rows = mainRows(txns, category);
   const b = effectiveBudget(category, budget);
   const nowKey = currentMonthKey(now, startDay);
-  const firstKey = firstMonth(rows, startDay);
+  const given = firstFrom(firstAt, startDay);
+  const firstKey = given !== undefined ? given : firstMonth(rows, startDay);
 
   const cents = new Array<number>(12).fill(0);
   const counts = new Array<number>(12).fill(0);
@@ -267,13 +293,14 @@ export function computeYearView({ txns, category, year, startDay, now, budget }:
 
   const months: MonthTile[] = cents.map((c, m) => {
     const status = statuses[m];
+    const mb = budgetForMonth(b, { year, month: m }, startDay);
     return {
       key: { year, month: m },
       total: fromCents(c),
       count: counts[m],
       status,
       intensity: maxC > 0 ? c / maxC : 0,
-      budget: b && status !== 'future' ? computeProgress(b, fromCents(c)) : null,
+      budget: mb && status !== 'future' ? computeProgress(mb, fromCents(c)) : null,
     };
   });
 
@@ -296,6 +323,7 @@ export function computeYearView({ txns, category, year, startDay, now, budget }:
   }
 
   const overBudgetMonths = b ? months.filter((t) => t.budget?.tone === 'over').length : null;
+  const budgetMonths = months.filter((t) => t.budget !== null).length;
 
   let defaultMonth: number;
   if (year === nowKey.year) defaultMonth = nowKey.month;
@@ -315,6 +343,7 @@ export function computeYearView({ txns, category, year, startDay, now, budget }:
     highest,
     lowest,
     overBudgetMonths,
+    budgetMonths,
     budgetAmount: b ? b.amount : null,
     defaultMonth,
     nowKey,
@@ -336,15 +365,22 @@ export type ChangeVsPrev =
 
 export interface MonthDetail {
   key: MonthKey;
+  /**
+   * For the current, unfinished month: how many days of it have passed
+   * (today included). The comparison then uses the SAME number of days at
+   * the start of the previous month. null for a complete month.
+   */
+  partialDays: number | null;
   total: number;
   count: number;
   /** total / count; 0 without payments. */
   avgPayment: number;
   prevKey: MonthKey;
+  /** Previous month's total (only its first `partialDays` days when set). */
   prevTotal: number;
   change: ChangeVsPrev;
   budget: BudgetProgress | null;
-  /** Amount above the cap (0 when under); only with a budget. */
+  /** Amount above the cap (0 when under or exactly at it); only with a budget. */
   overBy: number;
   where: WhereItem[];
   /** Only for "Don't count in totals" categories. */
@@ -358,6 +394,15 @@ export interface MonthInput {
   startDay: number;
   budget?: Budget | null;
   whereLimit?: number;
+  /** Today; makes the current month compare like-for-like (see partialDays). */
+  now?: Date;
+}
+
+/** Whole local calendar days from `a`'s date to `b`'s date. */
+function dayDiff(a: Date, b: Date): number {
+  const ua = Date.UTC(a.getFullYear(), a.getMonth(), a.getDate());
+  const ub = Date.UTC(b.getFullYear(), b.getMonth(), b.getDate());
+  return Math.round((ub - ua) / 86_400_000);
 }
 
 function monthRows(rows: Transaction[], key: MonthKey, startDay: number): Transaction[] {
@@ -374,12 +419,28 @@ export function computeMonthDetail({
   startDay,
   budget,
   whereLimit = 3,
+  now,
 }: MonthInput): MonthDetail {
   const mode = categoryMode(category);
   const rows = mainRows(txns, category);
   const inMonth = monthRows(rows, key, startDay);
   const prevKey = addMonth(key, -1);
-  const prevRows = monthRows(rows, prevKey, startDay);
+  let prevRows = monthRows(rows, prevKey, startDay);
+
+  // The current month so far vs the same number of days of the previous one.
+  let partialDays: number | null = null;
+  if (now) {
+    const nowKey = currentMonthKey(now, startDay);
+    if (nowKey.year === key.year && nowKey.month === key.month) {
+      partialDays = dayDiff(new Date(monthRange(key, startDay).from), now) + 1;
+      const ps = new Date(monthRange(prevKey, startDay).from);
+      const cutoff = Math.min(
+        new Date(ps.getFullYear(), ps.getMonth(), ps.getDate() + partialDays).getTime(),
+        Date.parse(monthRange(prevKey, startDay).to),
+      );
+      prevRows = prevRows.filter((t) => Date.parse(t.occurred_at) < cutoff);
+    }
+  }
 
   const curC = inMonth.reduce((s, t) => s + toCents(t.amount), 0);
   const prevC = prevRows.reduce((s, t) => s + toCents(t.amount), 0);
@@ -393,12 +454,13 @@ export function computeMonthDetail({
       pct: Math.round((Math.abs(curC - prevC) * 100) / prevC),
     };
 
-  const b = effectiveBudget(category, budget);
+  const b = budgetForMonth(effectiveBudget(category, budget), key, startDay);
   const progress = b ? computeProgress(b, fromCents(curC)) : null;
   const overBy = b ? fromCents(Math.max(0, curC - toCents(b.amount))) : 0;
 
   return {
     key,
+    partialDays,
     total: fromCents(curC),
     count: inMonth.length,
     avgPayment: inMonth.length > 0 ? fromCents(Math.round(curC / inMonth.length)) : 0,

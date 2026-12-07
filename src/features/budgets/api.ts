@@ -5,7 +5,7 @@ import type { Budget, NewBudget } from './types';
 export async function listBudgets(): Promise<Budget[]> {
   const { data, error } = await supabase
     .from('budgets')
-    .select('id, user_id, scope, category_slug, period, amount, warn_pct')
+    .select('id, user_id, scope, category_slug, period, amount, warn_pct, created_at')
     .order('created_at', { ascending: true });
   if (error) throw new Error(error.message);
   return (data ?? []) as Budget[];

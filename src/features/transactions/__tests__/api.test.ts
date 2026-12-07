@@ -1,4 +1,4 @@
-import { insertTransaction, updateTransaction, deleteTransaction, listTransactions } from '../api';
+import { insertTransaction, updateTransaction, deleteTransaction, listTransactions, firstTransactionAt } from '../api';
 import { supabase } from '../../../lib/supabase';
 import type { NewTransaction, Transaction } from '../../../types';
 
@@ -113,28 +113,47 @@ describe('deleteTransaction', () => {
   });
 });
 
+/**
+ * A chainable PostgREST-style query mock: every filter/order call returns the
+ * same builder and records itself; `range(a, b)` resolves with `pages[n]`.
+ */
+function queryMock(pages: { data: unknown; error: unknown }[]) {
+  const calls: [string, unknown[]][] = [];
+  let n = 0;
+  const builder: Record<string, jest.Mock> = {};
+  for (const m of ['select', 'eq', 'in', 'gte', 'lt', 'order']) {
+    builder[m] = jest.fn((...args: unknown[]) => {
+      calls.push([m, args]);
+      return builder;
+    });
+  }
+  builder.range = jest.fn((...args: unknown[]) => {
+    calls.push(['range', args]);
+    return Promise.resolve(pages[Math.min(n++, pages.length - 1)]);
+  });
+  mockedFrom.mockReturnValue(builder);
+  return { builder, calls };
+}
+
+const rowsN = (count: number, start = 0): Transaction[] =>
+  Array.from({ length: count }, (_, i) => ({ ...sampleRow, id: `txn-${start + i}` }));
+
 describe('listTransactions', () => {
-  it('orders by occurred_at desc with no filter', async () => {
-    const order = jest.fn().mockResolvedValue({ data: [sampleRow], error: null });
-    const select = jest.fn().mockReturnValue({ order });
-    mockedFrom.mockReturnValue({ select });
+  it('orders by occurred_at desc, then id desc (a total order for paging)', async () => {
+    const { builder } = queryMock([{ data: [sampleRow], error: null }]);
 
     const result = await listTransactions({});
 
     expect(mockedFrom).toHaveBeenCalledWith('transactions');
-    expect(select).toHaveBeenCalledWith('*');
-    expect(order).toHaveBeenCalledWith('occurred_at', { ascending: false });
+    expect(builder.select).toHaveBeenCalledWith('*');
+    expect(builder.order).toHaveBeenNthCalledWith(1, 'occurred_at', { ascending: false });
+    expect(builder.order).toHaveBeenNthCalledWith(2, 'id', { ascending: false });
+    expect(builder.range).toHaveBeenCalledWith(0, 999);
     expect(result).toEqual([sampleRow]);
   });
 
-  it('applies category_slug, status, from and to filters in order', async () => {
-    const order = jest.fn().mockResolvedValue({ data: [], error: null });
-    const lt = jest.fn().mockReturnValue({ order });
-    const gte = jest.fn().mockReturnValue({ lt });
-    const eqStatus = jest.fn().mockReturnValue({ gte });
-    const eqCat = jest.fn().mockReturnValue({ eq: eqStatus });
-    const select = jest.fn().mockReturnValue({ eq: eqCat });
-    mockedFrom.mockReturnValue({ select });
+  it('applies category_slug, status, from and to filters', async () => {
+    const { builder } = queryMock([{ data: [], error: null }]);
 
     await listTransactions({
       category_slug: 'food',
@@ -143,28 +162,94 @@ describe('listTransactions', () => {
       to: '2026-07-01T00:00:00.000Z',
     });
 
-    expect(eqCat).toHaveBeenCalledWith('category_slug', 'food');
-    expect(eqStatus).toHaveBeenCalledWith('status', 'confirmed');
-    expect(gte).toHaveBeenCalledWith('occurred_at', '2026-06-01T00:00:00.000Z');
-    expect(lt).toHaveBeenCalledWith('occurred_at', '2026-07-01T00:00:00.000Z');
+    expect(builder.eq).toHaveBeenCalledWith('category_slug', 'food');
+    expect(builder.eq).toHaveBeenCalledWith('status', 'confirmed');
+    expect(builder.gte).toHaveBeenCalledWith('occurred_at', '2026-06-01T00:00:00.000Z');
+    expect(builder.lt).toHaveBeenCalledWith('occurred_at', '2026-07-01T00:00:00.000Z');
   });
 
   it('filters by transaction type when provided', async () => {
-    const order = jest.fn().mockResolvedValue({ data: [], error: null });
-    const eqType = jest.fn().mockReturnValue({ order });
-    const select = jest.fn().mockReturnValue({ eq: eqType });
-    mockedFrom.mockReturnValue({ select });
+    const { builder } = queryMock([{ data: [], error: null }]);
 
     await listTransactions({ type: 'income' });
 
-    expect(eqType).toHaveBeenCalledWith('type', 'income');
+    expect(builder.eq).toHaveBeenCalledWith('type', 'income');
   });
 
-  it('throws on error', async () => {
-    const order = jest.fn().mockResolvedValue({ data: null, error: { message: 'rls' } });
-    const select = jest.fn().mockReturnValue({ order });
-    mockedFrom.mockReturnValue({ select });
+  it('returns ALL rows past the 1,000-row server cap: 1,000 + 1,000 + 250 = 2,250 rows in 3 pages', async () => {
+    const { builder } = queryMock([
+      { data: rowsN(1000, 0), error: null },
+      { data: rowsN(1000, 1000), error: null },
+      { data: rowsN(250, 2000), error: null },
+    ]);
+
+    const result = await listTransactions({ status: 'confirmed' });
+
+    expect(result).toHaveLength(2250);
+    expect(new Set(result.map((r) => r.id)).size).toBe(2250);
+    expect(builder.range.mock.calls).toEqual([
+      [0, 999],
+      [1000, 1999],
+      [2000, 2999],
+    ]);
+  });
+
+  it('stops after a short first page (one request for a small list)', async () => {
+    const { builder } = queryMock([{ data: rowsN(3), error: null }]);
+    const result = await listTransactions({});
+    expect(result).toHaveLength(3);
+    expect(builder.range).toHaveBeenCalledTimes(1);
+  });
+
+  it('exactly 1,000 rows: asks once more, gets an empty page, returns 1,000', async () => {
+    const { builder } = queryMock([
+      { data: rowsN(1000), error: null },
+      { data: [], error: null },
+    ]);
+    const result = await listTransactions({});
+    expect(result).toHaveLength(1000);
+    expect(builder.range).toHaveBeenCalledTimes(2);
+  });
+
+  it('an empty category list matches nothing without a request', async () => {
+    expect(await listTransactions({ category_slugs: [] })).toEqual([]);
+    expect(mockedFrom).not.toHaveBeenCalled();
+  });
+
+  it('throws on error (on any page)', async () => {
+    queryMock([
+      { data: rowsN(1000), error: null },
+      { data: null, error: { message: 'rls' } },
+    ]);
 
     await expect(listTransactions({})).rejects.toThrow('rls');
+  });
+});
+
+describe('firstTransactionAt', () => {
+  function oneRowMock(result: { data: unknown; error: unknown }) {
+    const b: Record<string, jest.Mock> = {};
+    for (const m of ['select', 'eq', 'order']) b[m] = jest.fn(() => b);
+    b.limit = jest.fn(() => Promise.resolve(result));
+    mockedFrom.mockReturnValue(b);
+    return b;
+  }
+
+  it('asks for the single oldest confirmed row of the type in the category', async () => {
+    const b = oneRowMock({ data: [{ occurred_at: '2025-03-04T10:00:00Z' }], error: null });
+    expect(await firstTransactionAt('food', 'expense')).toBe('2025-03-04T10:00:00Z');
+    expect(b.select).toHaveBeenCalledWith('occurred_at');
+    expect(b.eq).toHaveBeenCalledWith('category_slug', 'food');
+    expect(b.eq).toHaveBeenCalledWith('type', 'expense');
+    expect(b.eq).toHaveBeenCalledWith('status', 'confirmed');
+    expect(b.order).toHaveBeenCalledWith('occurred_at', { ascending: true });
+    expect(b.limit).toHaveBeenCalledWith(1);
+  });
+
+  it('null when the category has no rows; throws on error', async () => {
+    oneRowMock({ data: [], error: null });
+    expect(await firstTransactionAt('food', 'expense')).toBeNull();
+    oneRowMock({ data: null, error: { message: 'rls' } });
+    await expect(firstTransactionAt('food', 'expense')).rejects.toThrow('rls');
   });
 });

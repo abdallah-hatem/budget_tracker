@@ -33,6 +33,7 @@ A transaction counts in a total only when **all** of these are true:
 - **Optional budget card** (§10) and the **"Not counted" card** (§7).
 - **Breakdown.** A donut chart and a ranked list by category.
   - Tap a category to open Transactions filtered to it.
+  - Tap the chevron at the end of a category row to open its **category view** (below).
   - Long-press a category to hide it from Home.
 - **Recent.** The five most recent items, not counting paired transfers.
 - **Hide amounts.** An eye button hides every amount (§11).
@@ -52,6 +53,51 @@ A transaction counts in a total only when **all** of these are true:
   - a monthly trend chart.
 - **What counts:** the same rules as Home, including gain and the "Include not-counted" switch.
   Categories hidden from Home are **not** removed here.
+- **Open a category:** with one category selected, an "Open <category>" link opens its
+  category view.
+
+## Category view
+
+One category, a year at a time, then one month as a day calendar. Opened from Home (the
+chevron on a category row) or Statistics (the "Open <category>" link).
+
+- **Which money is the figure:**
+  - an expense category: its confirmed expenses;
+  - an income category: its confirmed income;
+  - a "Don't count in totals" category (§7): money **out** is the figure. Each month also shows
+    the money **in** and the **profit** recognised that month by the gain rule (§7). With
+    "Count profit as income" off, there is no profit line.
+  - Pending items and paired transfers never count. Categories hidden from Home still show.
+- **Months and days** use the financial month and local midnight, exactly as Home, so a month
+  here always equals Home's figure for that category and month. Amounts are compared in whole
+  piastres.
+- **The year screen:**
+  - a year switcher, back to the year of the category's first transaction and never past the
+    current year;
+  - the year's total ("Spent in", "Received in" or "Out in");
+  - the **average per month**, over **complete** months only: not the current, unfinished
+    month, and not months before the category's first transaction;
+  - the monthly budget, if the category has one (monthly category budgets only);
+  - twelve month tiles, shaded by amount relative to the year's highest month. Future months
+    are dim and can't be opened. The current month says "so far";
+  - the selected month's card: the change against the previous month, budget used and left,
+    the number of payments and their average, and the top 3 "where it went" (grouped by the
+    note, ignoring case and spaces at the ends);
+  - "Your year": the highest month, the lowest complete month, and how many months went over
+    budget.
+- **Current month comparison:** the unfinished current month is compared with the **same
+  number of days** at the start of the previous month ("than the first 10 days of May").
+  Complete months are compared whole. If the previous period had nothing, no percentage is
+  shown.
+- **Budgets in this view:**
+  - a budget counts only from the financial month it was **created** in. Earlier months show
+    no budget and never count as over;
+  - spend equal to the cap is **over** (§10) and reads "Budget reached", never "0 left".
+- **The month screen:** the month's total, payments and "days with spend", a calendar with the
+  week starting **Saturday**, each day shaded by amount (future days dim), a card listing the
+  tapped day's transactions, the top 5 "where it went", and habits: the biggest day, days with
+  nothing, the average payment. It opens on today, or on the biggest day of a past month, and
+  never shows a month that hasn't started or one before the first transaction.
 
 ## The iOS widget
 

@@ -1,3 +1,9 @@
+// Pin the timezone for every test worker (set here, in the parent process,
+// before any worker or Date exists — setting it inside a test file is too
+// late). Africa/Cairo is the app's home zone and is AHEAD of UTC, so tests
+// that bucket by local midnight really prove local (not UTC) bucketing.
+process.env.TZ = 'Africa/Cairo';
+
 /** @type {import('jest').Config} */
 module.exports = {
   preset: 'jest-expo',

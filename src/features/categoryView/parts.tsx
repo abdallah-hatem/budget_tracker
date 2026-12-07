@@ -303,17 +303,21 @@ export function CategorySkeleton() {
 function changeLine(detail: MonthDetail, locale: Locale, hidden: boolean): string | null {
   const month = monthName(detail.prevKey.month, locale);
   const c = detail.change;
+  // The current month compares to the same number of days of the previous one.
+  const sfx = detail.partialDays !== null ? 'SoFar' : '';
+  const d = detail.partialDays ?? 0;
   switch (c.kind) {
     case 'none':
       return null;
     case 'new':
-      return fill(t('cv.changeNew', locale), { month });
+      return fill(t(`cv.changeNew${sfx}`, locale), { month, d });
     case 'same':
-      return fill(t('cv.changeSame', locale), { month });
+      return fill(t(`cv.changeSame${sfx}`, locale), { month, d });
     default:
-      return fill(t(c.kind === 'more' ? 'cv.changeMore' : 'cv.changeLess', locale), {
+      return fill(t(`${c.kind === 'more' ? 'cv.changeMore' : 'cv.changeLess'}${sfx}`, locale), {
         pct: c.pct,
         month,
+        d,
         amount: inlineAmount(detail.prevTotal, hidden),
       });
   }
@@ -340,8 +344,12 @@ export function MonthFacts({
   if (detail.budget) {
     facts.push(fill(t('cv.budgetUsed', locale), { pct: detail.budget.pct }));
     facts.push(
-      detail.overBy > 0
-        ? fill(t('cv.budgetOver', locale), { amount: inlineAmount(detail.overBy, hidden) })
+      // Same rule as the Budgets screen (§10): spend ≥ cap is "over". Exactly
+      // at the cap reads "reached" — never "0 left".
+      detail.budget.tone === 'over'
+        ? detail.overBy > 0
+          ? fill(t('cv.budgetOver', locale), { amount: inlineAmount(detail.overBy, hidden) })
+          : t('cv.budgetReached', locale)
         : fill(t('cv.budgetLeft', locale), { amount: inlineAmount(detail.budget.remaining, hidden) }),
     );
   }

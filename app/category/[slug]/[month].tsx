@@ -17,6 +17,8 @@ import {
   categoryMode,
   computeMonthDays,
   computeMonthDetail,
+  computeYearView,
+  mainType,
   heatAlpha,
   parseMonthParam,
   withAlpha,
@@ -24,7 +26,7 @@ import {
   type DayCell,
   type MonthDays,
 } from '@/src/features/categoryView/compute';
-import { useCategoryHistory } from '@/src/features/categoryView/useCategoryHistory';
+import { useCategoryHistory, useNow } from '@/src/features/categoryView/useCategoryHistory';
 import { fill, inlineAmount, monthName, weekdayHeaders } from '@/src/features/categoryView/labels';
 import {
   Bullet,
@@ -54,8 +56,10 @@ function CategoryMonthContent() {
   const { profile } = useSession();
   const locale: Locale = profile?.locale ?? 'en';
   const rtl = isRTL(locale);
-  const { startDay } = useMonthStart();
+  // Nothing is chosen or fetched until the stored start-of-month day is read.
+  const { startDay, ready } = useMonthStart();
   const hidden = useAmountsHidden();
+  const now = useNow();
 
   const categoriesVersion = useCategoriesVersion();
   const category: CategoryInfo = useMemo(
@@ -65,15 +69,31 @@ function CategoryMonthContent() {
   );
   const color = categoryStyle(slug).color;
   const name = categoryLabel(slug, locale);
+  const mode = categoryMode(category);
 
-  const { txns, budget, loading } = useCategoryHistory(slug);
-  const [now] = useState(() => new Date());
+  // The month asked for (route param, then ‹ ›); clamped below on every
+  // render so a later start day / new "now" can't show a month that hasn't started.
+  const [requested, setRequested] = useState<MonthKey | null>(() => parseMonthParam(params.month));
   const nowKey = currentMonthKey(now, startDay);
+  const upper = requested && cmp(requested, nowKey) <= 0 ? requested : nowKey;
 
-  const [key, setKey] = useState<MonthKey>(() => {
-    const parsed = parseMonthParam(params.month);
-    return parsed && cmp(parsed, nowKey) <= 0 ? parsed : nowKey;
+  const history = useCategoryHistory({
+    slug,
+    year: upper.year,
+    startDay,
+    ready,
+    flagged: mode === 'notCounted',
+    mainType: mainType(mode),
   });
+  const { txns, budget, firstAt } = history;
+
+  const firstKey: MonthKey | null = useMemo(() => {
+    if (firstAt !== undefined) return firstAt ? currentMonthKey(new Date(firstAt), startDay) : null;
+    return computeYearView({ txns, category, year: nowKey.year, startDay, now }).firstKey;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [firstAt, txns, category, startDay, now]);
+  const key = firstKey && cmp(upper, firstKey) < 0 ? firstKey : upper;
+
   const [pickedDay, setPickedDay] = useState<string | null>(null);
 
   const days = useMemo(
@@ -81,19 +101,20 @@ function CategoryMonthContent() {
     [txns, category, key, startDay, now],
   );
   const detail = useMemo(
-    () => computeMonthDetail({ txns, category, key, startDay, budget }),
-    [txns, category, key, startDay, budget],
+    () => computeMonthDetail({ txns, category, key, startDay, budget, now }),
+    [txns, category, key, startDay, budget, now],
   );
   const selectedKey = pickedDay && days.days.some((d) => d.dateKey === pickedDay) ? pickedDay : days.defaultDay;
   const selected = days.days.find((d) => d.dateKey === selectedKey) ?? null;
 
   const goMonth = (delta: number) => {
-    setKey((k) => addMonth(k, delta));
+    setRequested(addMonth(key, delta));
     setPickedDay(null);
   };
 
-  const hasAny = txns.some((tx) => tx.category_slug === slug);
-  const showSkeleton = loading && txns.length === 0;
+  const hasAny = history.hasAny;
+  const showSkeleton = history.loading;
+  const canPrev = firstKey !== null && cmp(key, firstKey) > 0;
   const label = `${monthName(key.month, locale)} ${key.year}`;
 
   return (
@@ -104,7 +125,7 @@ function CategoryMonthContent() {
           label={label}
           onPrev={() => goMonth(-1)}
           onNext={() => goMonth(1)}
-          canPrev
+          canPrev={canPrev}
           canNext={cmp(key, nowKey) < 0}
           prevLabel={t('prev_month', locale)}
           nextLabel={t('next_month', locale)}

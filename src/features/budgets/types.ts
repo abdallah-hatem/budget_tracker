@@ -10,6 +10,8 @@ export interface Budget {
   period: BudgetPeriod;
   amount: number;
   warn_pct: number;
+  /** When the budget was created (ISO). It applies from that financial month on. */
+  created_at?: string;
 }
 
 export type NewBudget = Pick<

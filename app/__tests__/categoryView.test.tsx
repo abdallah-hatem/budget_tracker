@@ -19,6 +19,7 @@ jest.mock('@/src/features/auth/SessionProvider', () => ({
 
 jest.mock('@/src/features/categoryView/useCategoryHistory', () => ({
   useCategoryHistory: jest.fn(),
+  useNow: () => new Date(),
 }));
 
 jest.mock('@/src/lib/supabase', () => ({
@@ -75,8 +76,9 @@ beforeEach(() => {
       amount: 1000,
       warn_pct: 80,
     },
+    firstAt: lastMonth,
     loading: false,
-    refresh: jest.fn(),
+    hasAny: true,
   });
 });
 
@@ -101,7 +103,7 @@ describe('Category year screen', () => {
   });
 
   it('shows the empty state for a category with no transactions', () => {
-    mockHistory.mockReturnValue({ txns: [], budget: null, loading: false, refresh: jest.fn() });
+    mockHistory.mockReturnValue({ txns: [], budget: null, firstAt: null, loading: false, hasAny: false });
     render(<CategoryYearScreen />);
     expect(screen.getByText('Nothing here yet')).toBeTruthy();
   });
@@ -111,6 +113,16 @@ describe('Category year screen', () => {
     render(<CategoryYearScreen />);
     expect(screen.getByText('طعام وشراب')).toBeTruthy();
     expect(screen.getByText(`عرض معاملات ${monthName(now.getMonth(), 'ar')}`)).toBeTruthy();
+  });
+});
+
+describe('Category year screen — loading', () => {
+  it('shows skeletons (no empty state, no numbers) while the history loads', () => {
+    mockParams = { slug: 'food' };
+    mockHistory.mockReturnValue({ txns: [], budget: null, firstAt: null, loading: true, hasAny: false });
+    render(<CategoryYearScreen />);
+    expect(screen.queryByText('Nothing here yet')).toBeNull();
+    expect(screen.queryByText(/Spent in/)).toBeNull();
   });
 });
 
@@ -126,5 +138,39 @@ describe('Category month screen', () => {
     // The day card lists each row with its own note (not merged).
     expect(screen.getAllByText('Talabat').length).toBeGreaterThan(0);
     expect(screen.getByText('talabat')).toBeTruthy();
+  });
+});
+
+describe('Category month screen — month bounds', () => {
+  const cur = { year: now.getFullYear(), month: now.getMonth() };
+  const nextKey = { year: cur.month === 11 ? cur.year + 1 : cur.year, month: (cur.month + 1) % 12 };
+  const prevKey = { year: cur.month === 0 ? cur.year - 1 : cur.year, month: (cur.month + 11) % 12 };
+
+  it('a month that has not started yet shows the current month instead', () => {
+    mockParams = { slug: 'food', month: monthParam(nextKey) };
+    render(<CategoryMonthScreen />);
+    expect(screen.getByText(`${monthName(cur.month, 'en')} ${cur.year}`)).toBeTruthy();
+  });
+
+  it('‹ stops at the month of the first transaction', () => {
+    mockParams = { slug: 'food', month: monthParam(prevKey) };
+    render(<CategoryMonthScreen />);
+    expect(screen.getByText(`${monthName(prevKey.month, 'en')} ${prevKey.year}`)).toBeTruthy();
+    expect(screen.getByLabelText('Previous month')).toBeDisabled();
+    expect(screen.getByLabelText('Next month')).not.toBeDisabled();
+  });
+
+  it('spend exactly at the budget reads "Budget reached" — never "0 left"', () => {
+    mockParams = { slug: 'food', month: monthParam(cur) };
+    mockHistory.mockReturnValue({
+      txns: [tx('x', thisMonth, 1000, 'Rent-ish')],
+      budget: { id: 'b', user_id: 'u1', scope: 'category', category_slug: 'food', period: 'monthly', amount: 1000, warn_pct: 80 },
+      firstAt: thisMonth,
+      loading: false,
+      hasAny: true,
+    });
+    render(<CategoryMonthScreen />);
+    expect(screen.getByText('Budget reached')).toBeTruthy();
+    expect(screen.queryByText(/0 left/)).toBeNull();
   });
 });

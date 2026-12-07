@@ -28,7 +28,7 @@ Business terms only: no table, endpoint or component names.
 | 6 | [docs/business/06-pending-review.md](business/06-pending-review.md) | Confirm, edit, reject and confirm all; notification actions; quick-action presets; retrying lost actions; the badge |
 | 7 | [docs/business/07-categories.md](business/07-categories.md) | Built-in and custom categories; hide everywhere and hide from Home; "Don't count in totals"; gain recognition; "Count profit as income"; the "Not counted" card; the "Include not-counted" switch |
 | 8 | [docs/business/08-accounts-and-net-worth.md](business/08-accounts-and-net-worth.md) | Accounts, the single default, balances, add money, deletion; gold holdings, price and value; net worth |
-| 9 | [docs/business/09-months-and-reporting.md](business/09-months-and-reporting.md) | Month start day; what counts in a total; Home; Statistics; the iOS widget |
+| 9 | [docs/business/09-months-and-reporting.md](business/09-months-and-reporting.md) | Month start day; what counts in a total; Home; Statistics; the category view; the iOS widget |
 | 10 | [docs/business/10-budgets-and-alerts.md](business/10-budgets-and-alerts.md) | Budgets (scope, period, cap, warning level); statuses; the Home card; the daily check: alerts, insights, de-duplication, weekly recap |
 | 11 | [docs/business/11-settings-privacy-and-app.md](business/11-settings-privacy-and-app.md) | Language and right-to-left; Hide amounts; AI data handling; per-device settings; forced update; over-the-air updates; Settings layout |
 | 12 | [docs/business/12-invariants.md](business/12-invariants.md) | Rules that must never break |

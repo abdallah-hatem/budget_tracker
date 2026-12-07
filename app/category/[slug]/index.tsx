@@ -15,8 +15,10 @@ import { t, isRTL } from '@/src/lib/i18n';
 import { uiFontSemiBold } from '@/src/lib/font';
 import type { Locale } from '@/src/types';
 import {
+  categoryMode,
   computeMonthDetail,
   computeYearView,
+  mainType,
   heatAlpha,
   monthParam,
   withAlpha,
@@ -26,7 +28,8 @@ import {
   type MonthTile,
   type YearView,
 } from '@/src/features/categoryView/compute';
-import { useCategoryHistory } from '@/src/features/categoryView/useCategoryHistory';
+import { useCategoryHistory, useNow } from '@/src/features/categoryView/useCategoryHistory';
+import { currentMonthKey } from '@/src/features/dashboard/monthRange';
 import { fill, inlineAmount, monthName } from '@/src/features/categoryView/labels';
 import {
   Bullet,
@@ -57,8 +60,11 @@ function CategoryYearContent() {
   const { profile } = useSession();
   const locale: Locale = profile?.locale ?? 'en';
   const rtl = isRTL(locale);
-  const { startDay } = useMonthStart();
+  // Nothing is chosen or fetched until the stored start-of-month day is read
+  // (the provider starts at day 1 and would otherwise pick the wrong month).
+  const { startDay, ready } = useMonthStart();
   const hidden = useAmountsHidden();
+  const now = useNow();
 
   // Custom categories load asynchronously — re-derive name/colour/flags then.
   const categoriesVersion = useCategoriesVersion();
@@ -69,10 +75,8 @@ function CategoryYearContent() {
   );
   const color = categoryStyle(slug).color;
   const name = categoryLabel(slug, locale);
+  const mode = categoryMode(category);
 
-  const { txns, budget, loading } = useCategoryHistory(slug);
-
-  const [now] = useState(() => new Date());
   const [year, setYear] = useState<number | null>(() => {
     const y = Number(params.year);
     return Number.isInteger(y) && y > 1900 ? y : null;
@@ -80,19 +84,36 @@ function CategoryYearContent() {
   // Selected month, remembered per year.
   const [picked, setPicked] = useState<{ year: number; month: number } | null>(null);
 
-  const probe = useMemo(
-    () => computeYearView({ txns, category, year: now.getFullYear(), startDay, now, budget }),
-    [txns, category, startDay, now, budget],
-  );
-  const maxYear = probe.nowKey.year;
-  const minYear = Math.min(probe.firstKey?.year ?? maxYear, maxYear);
-  const shownYear = Math.max(minYear, Math.min(maxYear, year ?? maxYear));
+  // Re-derived every render, so a new "now" (app foreground) re-clamps.
+  const nowKey = currentMonthKey(now, startDay);
+  const maxYear = nowKey.year;
+  const requestedYear = Math.min(maxYear, year ?? maxYear);
+
+  const history = useCategoryHistory({
+    slug,
+    year: requestedYear,
+    startDay,
+    ready,
+    flagged: mode === 'notCounted',
+    mainType: mainType(mode),
+  });
+  const { txns, budget, firstAt } = history;
+
+  const firstYear = useMemo(() => {
+    if (firstAt !== undefined) return firstAt ? currentMonthKey(new Date(firstAt), startDay).year : null;
+    return computeYearView({ txns, category, year: maxYear, startDay, now }).firstKey?.year ?? null;
+  }, [firstAt, txns, category, maxYear, startDay, now]);
+  const minYear = Math.min(firstYear ?? maxYear, maxYear);
+  const shownYear = Math.max(minYear, requestedYear);
 
   const view = useMemo(
-    () => computeYearView({ txns, category, year: shownYear, startDay, now, budget }),
-    [txns, category, shownYear, startDay, now, budget],
+    () => computeYearView({ txns, category, year: shownYear, startDay, now, budget, firstAt }),
+    [txns, category, shownYear, startDay, now, budget, firstAt],
   );
-  const selectedMonth = picked && picked.year === shownYear ? picked.month : view.defaultMonth;
+  const selectedMonth =
+    picked && picked.year === shownYear && view.months[picked.month].status !== 'future'
+      ? picked.month
+      : view.defaultMonth;
   const detail = useMemo(
     () =>
       computeMonthDetail({
@@ -101,13 +122,14 @@ function CategoryYearContent() {
         key: { year: shownYear, month: selectedMonth },
         startDay,
         budget,
+        now,
       }),
-    [txns, category, shownYear, selectedMonth, startDay, budget],
+    [txns, category, shownYear, selectedMonth, startDay, budget, now],
   );
 
   const yearLabelKey = view.mode === 'income' ? 'cv.receivedIn' : view.mode === 'notCounted' ? 'cv.outIn' : 'cv.spentIn';
-  const hasAny = txns.some((tx) => tx.category_slug === slug);
-  const showSkeleton = loading && txns.length === 0;
+  const hasAny = history.hasAny;
+  const showSkeleton = history.loading;
 
   const openMonth = (month: number) => {
     router.push({
@@ -206,7 +228,7 @@ function YearSummary({
             <Money amount={view.avgPerMonth} tone="ink2" sign="none" size={14} />
           </View>
         )}
-        {view.budgetAmount !== null && (
+        {view.budgetAmount !== null && view.budgetMonths > 0 && (
           <View style={{ alignItems: end, gap: 2 }}>
             <AppText style={{ fontSize: 11.5, color: C.ink3 }}>{t('cv.budgetMonth', locale)}</AppText>
             <Money amount={view.budgetAmount} tone="ink2" sign="none" size={14} />
@@ -424,9 +446,9 @@ function YearBullets({
       }),
     );
   }
-  if (view.overBudgetMonths !== null) {
-    const elapsed = view.months.filter((m) => m.status !== 'future').length;
-    facts.push(fill(t('cv.overMonths', locale), { n: view.overBudgetMonths, m: elapsed }));
+  if (view.overBudgetMonths !== null && view.budgetMonths > 0) {
+    // Only the months the budget existed in (from its creation month on).
+    facts.push(fill(t('cv.overMonths', locale), { n: view.overBudgetMonths, m: view.budgetMonths }));
   }
   return (
     <Card style={{ marginTop: 16 }}>

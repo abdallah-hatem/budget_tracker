@@ -378,6 +378,17 @@ export const STRINGS: Record<string, { en: string; ar: string }> = {
   'cv.changeLess': { en: '{pct}% less than {month} ({amount})', ar: 'أقل بنسبة {pct}% من {month} ({amount})' },
   'cv.changeSame': { en: 'Same as {month}', ar: 'مثل {month} تمامًا' },
   'cv.changeNew': { en: 'Nothing in {month}', ar: 'لا شيء في {month}' },
+  'cv.changeMoreSoFar': {
+    en: '{pct}% more than the first {d} days of {month} ({amount})',
+    ar: 'أكثر بنسبة {pct}% من أول {d} يوم من {month} ({amount})',
+  },
+  'cv.changeLessSoFar': {
+    en: '{pct}% less than the first {d} days of {month} ({amount})',
+    ar: 'أقل بنسبة {pct}% من أول {d} يوم من {month} ({amount})',
+  },
+  'cv.changeSameSoFar': { en: 'Same as the first {d} days of {month}', ar: 'مثل أول {d} يوم من {month} تمامًا' },
+  'cv.changeNewSoFar': { en: 'Nothing in the first {d} days of {month}', ar: 'لا شيء في أول {d} يوم من {month}' },
+  'cv.budgetReached': { en: 'Budget reached', ar: 'تم بلوغ الميزانية' },
   'cv.budgetUsed': { en: '{pct}% of the budget used', ar: 'استُخدم {pct}% من الميزانية' },
   'cv.budgetLeft': { en: '{amount} left', ar: 'متبقٍ {amount}' },
   'cv.budgetOver': { en: 'Over budget by {amount}', ar: 'تجاوز الميزانية بمقدار {amount}' },

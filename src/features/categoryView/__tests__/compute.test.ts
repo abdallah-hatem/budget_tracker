@@ -12,6 +12,8 @@ import {
 } from '../compute';
 import type { Transaction, TxnType } from '../../../types';
 import type { Budget } from '../../budgets/types';
+import { monthRange } from '../../dashboard/monthRange';
+import { summarize } from '../../dashboard/summary';
 
 // Timestamps are built from LOCAL date parts, so every scenario means the same
 // thing in any timezone the suite runs in (the app buckets by local time).
@@ -342,8 +344,15 @@ describe('empty category / empty year', () => {
 });
 
 describe('date boundaries follow the dashboard (local midnight, start-of-month day)', () => {
-  it('a row at 00:30 local on 1 Nov is November — even though its UTC date is 31 Oct east of UTC', () => {
-    const rows = [tx(local(2026, 10, 1, 0, 30), 70), tx(local(2026, 9, 31, 23, 59), 30)];
+  it('tests run in Africa/Cairo (pinned in jest.config.js), UTC+2 in November', () => {
+    expect(Intl.DateTimeFormat().resolvedOptions().timeZone).toBe('Africa/Cairo');
+    expect(new Date('2026-11-15T12:00:00Z').getTimezoneOffset()).toBe(-120);
+  });
+
+  it('a row at 00:30 Cairo on 1 Nov (22:30 UTC on 31 Oct) is November, not October', () => {
+    const atMidnight = '2026-10-31T22:30:00.000Z';
+    expect(atMidnight.slice(0, 10)).toBe('2026-10-31'); // its UTC date
+    const rows = [tx(atMidnight, 70), tx('2026-10-31T21:59:00.000Z', 30)]; // 23:59 Cairo, 31 Oct
     const now = new Date(2026, 11, 7, 12);
     const v = computeYearView({ txns: rows, category: FOOD, year: 2026, startDay: 1, now });
     expect(v.months[10].total).toBe(70);
@@ -428,6 +437,17 @@ describe('computeMonthDays — the day calendar', () => {
     expect(m.total).toBe(600); // 1 Nov 100 + 14 Nov 500
   });
 
+  it('the midnight row (22:30 UTC on 31 Oct) sits on 1 Nov in the calendar', () => {
+    const m = computeMonthDays({
+      txns: [tx('2026-10-31T22:30:00.000Z', 40)],
+      category: FOOD,
+      key: { year: 2026, month: 10 },
+      startDay: 1,
+      now,
+    });
+    expect(m.days[0].total).toBe(40);
+  });
+
   it('not-counted category: in + profit for the month come along', () => {
     const inv = [
       tx(local(2026, 0, 10), 1000, { category_slug: 'c_inv' }),
@@ -453,4 +473,160 @@ describe('helpers', () => {
     expect(heatAlpha(0.01)).toBeGreaterThan(0.14);
     expect(heatAlpha(1)).toBeCloseTo(0.8);
   });
+});
+
+describe('a budget applies only from the month it was created', () => {
+  // 3,000 a month Jan–Nov 2026; budget 2,500 created 10 Nov; today 7 Dec.
+  const now = new Date(2026, 11, 7, 12);
+  const rows = Array.from({ length: 11 }, (_, m) => tx(local(2026, m, 5), 3000));
+  const b: Budget = { ...budget(2500), created_at: new Date(2026, 10, 10, 9).toISOString() };
+  const view = computeYearView({ txns: rows, category: FOOD, year: 2026, startDay: 1, now, budget: b });
+
+  it('Jan–Oct show no budget line (even though each spent 3,000 > 2,500)', () => {
+    expect(view.months.slice(0, 10).every((m) => m.budget === null)).toBe(true);
+  });
+
+  it('November is over; December (so far 0) is 0%; "over in 1 of 2 months"', () => {
+    expect(view.months[10].budget?.tone).toBe('over');
+    expect(view.months[11].budget?.pct).toBe(0);
+    expect(view.overBudgetMonths).toBe(1);
+    expect(view.budgetMonths).toBe(2);
+  });
+
+  it('October\'s card has no budget; November\'s does', () => {
+    const oct = computeMonthDetail({ txns: rows, category: FOOD, key: { year: 2026, month: 9 }, startDay: 1, budget: b });
+    const nov = computeMonthDetail({ txns: rows, category: FOOD, key: { year: 2026, month: 10 }, startDay: 1, budget: b });
+    expect(oct.budget).toBeNull();
+    expect(oct.overBy).toBe(0);
+    expect(nov.overBy).toBe(500);
+  });
+
+  it('a year entirely before the budget has no budget months', () => {
+    const v = computeYearView({
+      txns: [tx(local(2025, 4, 1), 9000)],
+      category: FOOD,
+      year: 2025,
+      startDay: 1,
+      now,
+      budget: b,
+    });
+    expect(v.budgetMonths).toBe(0);
+    expect(v.overBudgetMonths).toBe(0);
+  });
+});
+
+describe('spend exactly at the cap (§10: spend ≥ cap is "over")', () => {
+  it('2,500 of 2,500 → tone over, 100%, over by 0 (the card says "reached", never "0 left")', () => {
+    const d = computeMonthDetail({
+      txns: [tx(local(2026, 3, 3), 1000), tx(local(2026, 3, 9), 1500)],
+      category: FOOD,
+      key: { year: 2026, month: 3 },
+      startDay: 1,
+      budget: budget(2500),
+    });
+    expect(d.budget?.tone).toBe('over');
+    expect(d.budget?.pct).toBe(100);
+    expect(d.overBy).toBe(0);
+  });
+});
+
+describe('the current month compares to the same days of the previous month', () => {
+  // Today 10 June. June so far: 400. May: 300 on the 5th, 1,000 on the 20th.
+  const rows = [tx(local(2026, 5, 2), 400), tx(local(2026, 4, 5), 300), tx(local(2026, 4, 20), 1000)];
+  const now = new Date(2026, 5, 10, 12);
+
+  it('June 1–10 (400) vs May 1–10 (300) → 33% more, partialDays 10', () => {
+    const d = computeMonthDetail({ txns: rows, category: FOOD, key: { year: 2026, month: 5 }, startDay: 1, now });
+    expect(d.partialDays).toBe(10);
+    expect(d.prevTotal).toBe(300);
+    expect(d.change).toEqual({ kind: 'more', pct: 33 });
+  });
+
+  it('a row on 10 May late evening counts (day 10 is included); 11 May does not', () => {
+    const r = [...rows, tx(local(2026, 4, 10, 23, 30), 100), tx(local(2026, 4, 11, 0, 10), 5000)];
+    const d = computeMonthDetail({ txns: r, category: FOOD, key: { year: 2026, month: 5 }, startDay: 1, now });
+    expect(d.prevTotal).toBe(400);
+    expect(d.change).toEqual({ kind: 'same' });
+  });
+
+  it('a complete month keeps the whole-month comparison: May 1,300 vs April 0 → new, partialDays null', () => {
+    const d = computeMonthDetail({ txns: rows, category: FOOD, key: { year: 2026, month: 4 }, startDay: 1, now });
+    expect(d.partialDays).toBeNull();
+    expect(d.prevTotal).toBe(0);
+    expect(d.change).toEqual({ kind: 'new' });
+  });
+
+  it('start day 25: on 1 July, "June" (from 25 Jun) is 7 days in → compared with 25–31 May', () => {
+    const r = [tx(local(2026, 5, 26), 200), tx(local(2026, 4, 27), 100), tx(local(2026, 5, 1), 999)];
+    const d = computeMonthDetail({
+      txns: r,
+      category: FOOD,
+      key: { year: 2026, month: 5 },
+      startDay: 25,
+      now: new Date(2026, 6, 1, 12),
+    });
+    expect(d.partialDays).toBe(7);
+    expect(d.prevTotal).toBe(100); // 1 June (999) is day 8 of "May" — outside the window
+    expect(d.change).toEqual({ kind: 'more', pct: 100 });
+  });
+
+  it('without `now` (or for a past month) the whole previous month is used', () => {
+    const d = computeMonthDetail({ txns: rows, category: FOOD, key: { year: 2026, month: 5 }, startDay: 1 });
+    expect(d.partialDays).toBeNull();
+    expect(d.prevTotal).toBe(1300);
+  });
+});
+
+describe('a windowed history with an explicit first transaction (firstAt)', () => {
+  it('first row March 2025, only 2026 rows loaded: all 5 complete 2026 months average in → 1,000 / 5 = 200', () => {
+    const v = computeYearView({
+      txns: [tx(local(2026, 1, 3), 1000)],
+      category: FOOD,
+      year: 2026,
+      startDay: 1,
+      now: NOW,
+      firstAt: new Date(2025, 2, 4).toISOString(),
+    });
+    expect(v.firstKey).toEqual({ year: 2025, month: 2 });
+    expect(v.completeMonths).toBe(5);
+    expect(v.avgPerMonth).toBe(200);
+  });
+
+  it('firstAt null (no rows at all) → no average', () => {
+    const v = computeYearView({ txns: [], category: FOOD, year: 2026, startDay: 1, now: NOW, firstAt: null });
+    expect(v.avgPerMonth).toBeNull();
+  });
+});
+
+describe('parity with the dashboard: monthRange + summarize give the same month totals', () => {
+  // Rows around every kind of edge: local midnight on the 1st, the 24th/25th
+  // (start day 25), month ends, a transfer, a pending row, another category.
+  const fixture: Transaction[] = [];
+  for (let m = 0; m < 12; m++) {
+    fixture.push(
+      tx(local(2026, m, 1, 0, 15), 10 + m),
+      tx(local(2026, m, 24, 23, 50), 100.1),
+      tx(local(2026, m, 25, 0, 5), 7.35),
+      tx(local(2026, m, 28, 12), 55),
+      tx(local(2026, m, 12), 999, { is_internal_transfer: true }),
+      tx(local(2026, m, 13), 888, { status: 'pending' }),
+      tx(local(2026, m, 14), 777, { category_slug: 'transport' }),
+    );
+  }
+  fixture.push(tx(local(2025, 11, 30), 42)); // December before
+  const now = new Date(2027, 1, 1, 12); // every 2026 month complete
+
+  for (const startDay of [1, 25]) {
+    it(`start day ${startDay}: every month of 2026 matches the dashboard to the piastre`, () => {
+      const view = computeYearView({ txns: fixture, category: FOOD, year: 2026, startDay, now });
+      for (let m = 0; m < 12; m++) {
+        const { from, to } = monthRange({ year: 2026, month: m }, startDay);
+        const inMonth = fixture.filter(
+          (r) => r.category_slug === 'food' && Date.parse(r.occurred_at) >= Date.parse(from) && Date.parse(r.occurred_at) < Date.parse(to),
+        );
+        const dashboard = summarize(inMonth).expense;
+        expect(Math.round(view.months[m].total * 100)).toBe(Math.round(dashboard * 100));
+      }
+    });
+  }
 });

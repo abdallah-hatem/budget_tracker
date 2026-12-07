@@ -76,32 +76,72 @@ export async function deleteTransaction(id: string): Promise<void> {
   if (error) throw new Error(error.message);
 }
 
+/**
+ * PostgREST caps every response at `max_rows` (1000 on Supabase), silently.
+ * Lists are therefore read page by page until a short page comes back.
+ */
+export const LIST_PAGE_SIZE = 1000;
+
 export async function listTransactions(
   filter: TransactionFilter,
 ): Promise<Transaction[]> {
   if (filter.category_slugs && filter.category_slugs.length === 0) return [];
-  let query = supabase.from('transactions').select('*');
-  if (filter.category_slug) {
-    query = query.eq('category_slug', filter.category_slug);
+  const page = (offset: number) => {
+    let query = supabase.from('transactions').select('*');
+    if (filter.category_slug) {
+      query = query.eq('category_slug', filter.category_slug);
+    }
+    if (filter.category_slugs) {
+      query = query.in('category_slug', filter.category_slugs);
+    }
+    if (filter.type) {
+      query = query.eq('type', filter.type);
+    }
+    if (filter.status) {
+      query = query.eq('status', filter.status);
+    }
+    if (filter.from) {
+      query = query.gte('occurred_at', filter.from);
+    }
+    if (filter.to) {
+      query = query.lt('occurred_at', filter.to);
+    }
+    // A total order (occurred_at, then id) so pages never overlap or skip rows.
+    return query
+      .order('occurred_at', { ascending: false })
+      .order('id', { ascending: false })
+      .range(offset, offset + LIST_PAGE_SIZE - 1);
+  };
+
+  const all: Transaction[] = [];
+  for (let offset = 0; ; offset += LIST_PAGE_SIZE) {
+    const { data, error } = await page(offset);
+    if (error) throw new Error(error.message);
+    const rows = (data ?? []) as Transaction[];
+    all.push(...rows);
+    if (rows.length < LIST_PAGE_SIZE) return all;
   }
-  if (filter.category_slugs) {
-    query = query.in('category_slug', filter.category_slugs);
-  }
-  if (filter.type) {
-    query = query.eq('type', filter.type);
-  }
-  if (filter.status) {
-    query = query.eq('status', filter.status);
-  }
-  if (filter.from) {
-    query = query.gte('occurred_at', filter.from);
-  }
-  if (filter.to) {
-    query = query.lt('occurred_at', filter.to);
-  }
-  const { data, error } = await query.order('occurred_at', { ascending: false });
+}
+
+/**
+ * The earliest confirmed transaction of `type` in a category (its occurred_at),
+ * or null. One row, so a screen can know "since when" without the full history.
+ */
+export async function firstTransactionAt(
+  categorySlug: string,
+  type: TxnType,
+): Promise<string | null> {
+  const { data, error } = await supabase
+    .from('transactions')
+    .select('occurred_at')
+    .eq('category_slug', categorySlug)
+    .eq('type', type)
+    .eq('status', 'confirmed')
+    .order('occurred_at', { ascending: true })
+    .limit(1);
   if (error) throw new Error(error.message);
-  return (data ?? []) as Transaction[];
+  const row = (data ?? [])[0] as { occurred_at: string } | undefined;
+  return row?.occurred_at ?? null;
 }
 
 /** Fetch one transaction by id (null if it no longer exists, e.g. just deleted). */
