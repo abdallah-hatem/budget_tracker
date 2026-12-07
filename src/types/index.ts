@@ -53,7 +53,38 @@ export interface Transaction {
    * src/features/categories/gains.ts). Fed to aggregators, never to lists.
    */
   is_recognized_gain?: boolean;
+  /**
+   * Lent money (docs/business/08 "Lent money"): the loan this row belongs to.
+   * Loan money is never spending or income — see src/lib/loanMoney.ts.
+   */
+  loan_id?: string | null;
+  /** What the row is to its loan. Set exactly when `loan_id` is. */
+  loan_role?: LoanRole | null;
+  /** True when an existing payment was linked (deleting the loan reverts it). */
+  loan_linked?: boolean;
+  /** A linked payment's category before it was linked (restored on unlink). */
+  loan_original_category?: string | null;
   occurred_at: string;
+  created_at: string;
+}
+
+/**
+ * lend           — money out to the friend (expense, never spending)
+ * repay          — money back from the friend (income, never income)
+ * forgive        — the forgiven remainder: an expense that DOES count as spending
+ * forgive_offset — income of the same amount in the same account, so forgiving
+ *                  moves no balance; never counts, hidden from lists
+ */
+export type LoanRole = 'lend' | 'repay' | 'forgive' | 'forgive_offset';
+
+export interface Loan {
+  id: string;
+  user_id: string;
+  /** Friend's name, trimmed, 1–40 characters. */
+  name: string;
+  /** Local calendar date "YYYY-MM-DD", or null for "No due date". */
+  due_date: string | null;
+  note: string | null;
   created_at: string;
 }
 
@@ -94,6 +125,10 @@ export type NewTransaction = Omit<
   | 'transfer_reference'
   | 'is_internal_transfer'
   | 'is_recognized_gain'
+  | 'loan_id'
+  | 'loan_role'
+  | 'loan_linked'
+  | 'loan_original_category'
 > & {
   account_id?: string | null;
 };

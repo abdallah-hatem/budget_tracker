@@ -29,6 +29,7 @@
  * ahead, still to pay = back − out when back is ahead.
  */
 import { excludedFromTotalsSlugs, noGainSlugs } from '../../lib/categories';
+import { isLoanMoney } from '../../lib/loanMoney';
 import type { Transaction } from '../../types';
 
 export interface GainRecognition {
@@ -69,6 +70,8 @@ export function recognizeGains(
   const bySlug = new Map<string, Transaction[]>();
   for (const t of txns) {
     if (t.status !== 'confirmed' || t.is_internal_transfer || t.is_recognized_gain) continue;
+    // Loan money is never invested money, gain or loss (§12).
+    if (isLoanMoney(t)) continue;
     if (!excluded.has(t.category_slug)) continue;
     const list = bySlug.get(t.category_slug) ?? [];
     list.push(t);

@@ -35,6 +35,9 @@ const CATEGORY_STYLES: Record<string, { emoji: string; color: string }> = {
   gift:           { emoji: '🎁', color: '#F59E0B' },
   refund:         { emoji: '↩️', color: '#38BDF8' },
   other_income:   { emoji: '➕', color: '#5B8C7B' },
+  // System (loan) categories — never in a picker or a breakdown.
+  loan_out:       { emoji: '🤝', color: '#6B7672' },
+  loan_in:        { emoji: '🤝', color: '#6B7672' },
 };
 
 const DEFAULT_STYLE = { emoji: '💳', color: '#6B7672' };

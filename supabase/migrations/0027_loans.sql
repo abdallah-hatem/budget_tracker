@@ -1,0 +1,220 @@
+-- 0027_loans.sql — "Lent money" (docs/specs/2026-12-07-lent-money.md, §8 "Lent money").
+--
+-- Data design:
+--   * loans: one row per loan (friend's name, optional due date, optional note),
+--     owner-only under RLS like every other user table.
+--   * transactions.loan_id + loan_role link REAL transactions to a loan, so
+--     account balances move with no change to the balance formula:
+--       lend            expense  money out to the friend         (never spending)
+--       repay           income   money back from the friend      (never income)
+--       forgive         expense  the forgiven remainder          (IS spending)
+--       forgive_offset  income   same amount, same account,      (never income,
+--                                same day — keeps balances put    hidden from lists)
+--   * loan_linked marks an existing payment the user picked; deleting the loan
+--     puts it back in loan_original_category instead of deleting it.
+--   * Two system categories, loan_out / loan_in, hold lend and repay rows. The
+--     app never offers them in a picker or to the AI.
+--   * A guard trigger refuses, under a lock on the loan row, anything that would
+--     make the loan owe less than zero (over-repayment, a second forgive, a
+--     double-tapped save), a pending row, a paired transfer, a wrong type, a
+--     second lend, and re-linking a row that already belongs to another loan.
+--
+-- Not pushed to production with this change (local only).
+
+-- ---------------------------------------------------------------------------
+-- System categories (mirrored in supabase/seed.sql, src/lib/categories.ts
+-- SYSTEM_CATEGORIES, src/lib/categoryStyle.ts, _shared/categories.ts SYSTEM_SLUGS)
+-- ---------------------------------------------------------------------------
+insert into public.categories (slug, name_en, name_ar, kind, icon, color, sort_order) values
+  ('loan_out', 'Loan',           'Loan',           'expense', 'hand-coin-outline', '#6B7672', 900),
+  ('loan_in',  'Loan paid back', 'Loan paid back', 'income',  'hand-coin-outline', '#6B7672', 900)
+on conflict (slug) do update set
+  name_en = excluded.name_en,
+  name_ar = excluded.name_ar,
+  kind = excluded.kind,
+  icon = excluded.icon,
+  color = excluded.color,
+  sort_order = excluded.sort_order;
+
+-- ---------------------------------------------------------------------------
+-- loans
+-- ---------------------------------------------------------------------------
+create table if not exists public.loans (
+  id         uuid primary key default gen_random_uuid(),
+  user_id    uuid not null default auth.uid() references auth.users (id) on delete cascade,
+  name       text not null check (name = btrim(name) and char_length(name) between 1 and 40),
+  due_date   date,
+  note       text check (note is null or char_length(note) <= 200),
+  created_at timestamptz not null default now(),
+  -- Target of the (loan_id, user_id) foreign key below: a transaction can only
+  -- point at a loan of the same user.
+  constraint loans_id_user_key unique (id, user_id)
+);
+
+create index if not exists loans_user_idx on public.loans (user_id);
+
+alter table public.loans enable row level security;
+
+drop policy if exists "loans_select_own" on public.loans;
+create policy "loans_select_own" on public.loans for select to authenticated
+  using ( (select auth.uid()) = user_id );
+drop policy if exists "loans_insert_own" on public.loans;
+create policy "loans_insert_own" on public.loans for insert to authenticated
+  with check ( (select auth.uid()) = user_id );
+drop policy if exists "loans_update_own" on public.loans;
+create policy "loans_update_own" on public.loans for update to authenticated
+  using ( (select auth.uid()) = user_id ) with check ( (select auth.uid()) = user_id );
+drop policy if exists "loans_delete_own" on public.loans;
+create policy "loans_delete_own" on public.loans for delete to authenticated
+  using ( (select auth.uid()) = user_id );
+
+-- ---------------------------------------------------------------------------
+-- transactions → loan link
+-- ---------------------------------------------------------------------------
+alter table public.transactions
+  add column if not exists loan_id uuid,
+  add column if not exists loan_role text,
+  add column if not exists loan_linked boolean not null default false,
+  add column if not exists loan_original_category text;
+
+alter table public.transactions drop constraint if exists transactions_loan_fk;
+alter table public.transactions
+  add constraint transactions_loan_fk foreign key (loan_id, user_id)
+  references public.loans (id, user_id);
+
+alter table public.transactions drop constraint if exists transactions_loan_role_ck;
+alter table public.transactions
+  add constraint transactions_loan_role_ck check (
+    loan_role is null or loan_role in ('lend', 'repay', 'forgive', 'forgive_offset')
+  );
+
+alter table public.transactions drop constraint if exists transactions_loan_pair_ck;
+alter table public.transactions
+  add constraint transactions_loan_pair_ck check ((loan_id is null) = (loan_role is null));
+
+create index if not exists transactions_loan_idx
+  on public.transactions (loan_id) where loan_id is not null;
+
+comment on column public.transactions.loan_id is
+  'Lent money: the loan this row belongs to. Loan money (lend/repay/forgive_offset) never counts in any total; the forgive row does.';
+
+-- ---------------------------------------------------------------------------
+-- Guard: a loan never owes less than zero, and loan rows stay well-formed.
+-- ---------------------------------------------------------------------------
+create or replace function public.loan_transaction_guard()
+returns trigger
+language plpgsql
+set search_path = public
+as $$
+declare
+  v_lent      numeric(14, 2);
+  v_back      numeric(14, 2);
+  v_forgiven  numeric(14, 2);
+  v_lends     int;
+  v_forgives  int;
+  v_new_amt   numeric(14, 2);
+begin
+  if new.loan_id is null then
+    return new;
+  end if;
+
+  if tg_op = 'UPDATE' and old.loan_id is not null and old.loan_id is distinct from new.loan_id then
+    raise exception 'loan_already_linked' using errcode = 'P0001';
+  end if;
+  if new.status <> 'confirmed' then
+    raise exception 'loan_pending' using errcode = 'P0001';
+  end if;
+  if new.is_internal_transfer then
+    raise exception 'loan_internal_transfer' using errcode = 'P0001';
+  end if;
+  if (new.loan_role in ('lend', 'forgive') and new.type <> 'expense')
+     or (new.loan_role in ('repay', 'forgive_offset') and new.type <> 'income') then
+    raise exception 'loan_wrong_type' using errcode = 'P0001';
+  end if;
+
+  -- Serialise every write to this loan: a second, concurrent repayment waits
+  -- here and then sees the first one in the sums below.
+  perform 1 from public.loans where id = new.loan_id for update;
+
+  select
+    coalesce(sum(amount) filter (where loan_role = 'lend'), 0),
+    coalesce(sum(amount) filter (where loan_role = 'repay'), 0),
+    coalesce(sum(amount) filter (where loan_role = 'forgive'), 0),
+    count(*) filter (where loan_role = 'lend'),
+    count(*) filter (where loan_role = 'forgive')
+  into v_lent, v_back, v_forgiven, v_lends, v_forgives
+  from public.transactions
+  where loan_id = new.loan_id
+    and status = 'confirmed'
+    and id <> new.id;
+
+  v_new_amt := new.amount;
+  if new.loan_role = 'lend' then
+    if v_lends > 0 then
+      raise exception 'loan_second_lend' using errcode = 'P0001';
+    end if;
+    v_lent := v_lent + v_new_amt;
+  elsif new.loan_role = 'repay' then
+    v_back := v_back + v_new_amt;
+  elsif new.loan_role = 'forgive' then
+    if v_forgives > 0 then
+      raise exception 'loan_already_forgiven' using errcode = 'P0001';
+    end if;
+    v_forgiven := v_forgiven + v_new_amt;
+  end if;
+
+  -- Money back / forgiven before anything was lent, or beyond what is owed.
+  if new.loan_role in ('repay', 'forgive') and v_lent = 0 then
+    raise exception 'loan_overpaid' using errcode = 'P0001';
+  end if;
+  if v_lent - v_back - v_forgiven < 0 then
+    raise exception 'loan_overpaid' using errcode = 'P0001';
+  end if;
+
+  return new;
+end;
+$$;
+
+drop trigger if exists transactions_loan_guard on public.transactions;
+create trigger transactions_loan_guard
+  before insert or update of loan_id, loan_role, amount, type, status, is_internal_transfer
+  on public.transactions
+  for each row execute function public.loan_transaction_guard();
+
+-- ---------------------------------------------------------------------------
+-- delete_loan — atomically: linked payments go back to their original
+-- category (or the matching "Other" when that category is gone), every other
+-- row of the loan (created money out/back, forgiveness + offset) is deleted,
+-- then the loan. A loan that no longer exists is a no-op. SECURITY INVOKER:
+-- runs under the caller's RLS, so it can only touch the caller's own rows.
+-- ---------------------------------------------------------------------------
+create or replace function public.delete_loan(p_loan_id uuid)
+returns void
+language plpgsql
+security invoker
+set search_path = public
+as $$
+begin
+  update public.transactions t
+     set category_slug = coalesce(
+           (select c.slug from public.categories c where c.slug = t.loan_original_category),
+           case when t.type = 'income' then 'other_income' else 'other_expense' end),
+         loan_id = null,
+         loan_role = null,
+         loan_linked = false,
+         loan_original_category = null
+   where t.loan_id = p_loan_id
+     and t.loan_linked
+     and t.user_id = auth.uid();
+
+  delete from public.transactions
+   where loan_id = p_loan_id
+     and user_id = auth.uid();
+
+  delete from public.loans
+   where id = p_loan_id
+     and user_id = auth.uid();
+end;
+$$;
+
+grant execute on function public.delete_loan(uuid) to authenticated;

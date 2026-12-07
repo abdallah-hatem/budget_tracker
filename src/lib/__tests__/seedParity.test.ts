@@ -1,7 +1,9 @@
 // src/lib/__tests__/seedParity.test.ts
 import * as fs from 'fs';
 import * as path from 'path';
-import { CATEGORIES } from '../categories';
+import { CATEGORIES, SYSTEM_CATEGORIES } from '../categories';
+
+const ALL = [...CATEGORIES, ...SYSTEM_CATEGORIES];
 
 const seedPath = path.resolve(__dirname, '../../../supabase/seed.sql');
 const sql = fs.readFileSync(seedPath, 'utf8');
@@ -26,18 +28,18 @@ function parseSeedRows(): SeedRow[] {
 describe('seed.sql parity with categories.ts', () => {
   const seedRows = parseSeedRows();
 
-  it('extracts exactly 18 rows from seed.sql', () => {
-    expect(seedRows).toHaveLength(18);
+  it('extracts exactly 20 rows from seed.sql (18 + 2 system loan rows)', () => {
+    expect(seedRows).toHaveLength(20);
   });
 
   it('seed slugs match categorySlugs() set exactly', () => {
     const seedSlugs = new Set(seedRows.map((r) => r.slug));
-    const catSlugs = new Set(CATEGORIES.map((c) => c.slug));
+    const catSlugs = new Set(ALL.map((c) => c.slug));
     expect(seedSlugs).toEqual(catSlugs);
   });
 
   it('each slug has the same kind in seed.sql and categories.ts', () => {
-    const catBySlug = Object.fromEntries(CATEGORIES.map((c) => [c.slug, c.kind]));
+    const catBySlug = Object.fromEntries(ALL.map((c) => [c.slug, c.kind]));
     for (const row of seedRows) {
       expect(catBySlug[row.slug]).toBe(row.kind);
     }

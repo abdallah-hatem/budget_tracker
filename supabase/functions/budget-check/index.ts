@@ -11,6 +11,7 @@
 // real dependency implementations are Task 7's job, not this one.
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { corsHeaders } from "../_shared/cors.ts";
+import { withoutLoanMoney } from "../_shared/loanMoney.ts";
 import { cycleFor, type Cycle } from "../_shared/budgetCycles.ts";
 import {
   detectInsights,
@@ -415,17 +416,23 @@ if (import.meta.main) {
     },
 
     async getCycleSpend(userId, start, end) {
-      const rows = await fetchAllPages<{ amount: number; category_slug: string }>((from, to) =>
-        supabase
-          .from("transactions")
-          .select("amount, category_slug")
-          .eq("user_id", userId)
-          .eq("status", "confirmed")
-          .eq("type", "expense")
-          .eq("is_internal_transfer", false)
-          .gte("occurred_at", start.toISOString())
-          .lt("occurred_at", end.toISOString())
-          .range(from, to)
+      // Loan money (lent / paid back) is never spending — dropped by the
+      // shared rule; the forgiveness expense stays (it IS spending).
+      const rows = withoutLoanMoney(
+        await fetchAllPages<
+          { amount: number; category_slug: string; loan_id: string | null; loan_role: string | null }
+        >((from, to) =>
+          supabase
+            .from("transactions")
+            .select("amount, category_slug, loan_id, loan_role")
+            .eq("user_id", userId)
+            .eq("status", "confirmed")
+            .eq("type", "expense")
+            .eq("is_internal_transfer", false)
+            .gte("occurred_at", start.toISOString())
+            .lt("occurred_at", end.toISOString())
+            .range(from, to)
+        ),
       );
       let overall = 0;
       const byCategory: Record<string, number> = {};
@@ -441,11 +448,13 @@ if (import.meta.main) {
       // Trailing 3 months before this cycle started, for the baseline average.
       const histStart = new Date(cycle.start);
       histStart.setUTCMonth(histStart.getUTCMonth() - 3);
-      const rows = await fetchAllPages<{ amount: number; category_slug: string; occurred_at: string }>(
+      const rows = withoutLoanMoney(await fetchAllPages<
+        { amount: number; category_slug: string; occurred_at: string; loan_id: string | null; loan_role: string | null }
+      >(
         (from, to) =>
           supabase
             .from("transactions")
-            .select("amount, category_slug, occurred_at")
+            .select("amount, category_slug, occurred_at, loan_id, loan_role")
             .eq("user_id", userId)
             .eq("status", "confirmed")
             .eq("type", "expense")
@@ -453,7 +462,7 @@ if (import.meta.main) {
             .gte("occurred_at", histStart.toISOString())
             .lt("occurred_at", cycle.end.toISOString())
             .range(from, to),
-      );
+      ));
 
       // Anchor the trailing-7-day "frequency" window to NOW (the injected
       // clock, not the real one — keeps this testable/consistent with the

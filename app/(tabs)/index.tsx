@@ -32,6 +32,7 @@ import { useSession } from '../../src/features/auth/SessionProvider';
 import { categoryLabel } from '../../src/features/transactions/display';
 import { categoryStyle } from '../../src/lib/categoryStyle';
 import { categoryBySlug } from '../../src/lib/categories';
+import { hiddenFromLists } from '../../src/lib/loanMoney';
 import { setCategoryNavIntent } from '../../src/features/transactions/categoryNavIntent';
 import { useHiddenCategories } from '../../src/features/categories/HiddenCategoriesProvider';
 import { useCategoriesVersion } from '../../src/features/categories/useCategoriesVersion';
@@ -115,7 +116,7 @@ export default function Dashboard() {
 
   // Internal card-payment pairs remain stored for auditability but are not
   // shown as two ordinary recent transactions.
-  const visibleTransactions = transactions.filter((tx) => !tx.is_internal_transfer);
+  const visibleTransactions = transactions.filter((tx) => !hiddenFromLists(tx));
   const recent = visibleTransactions.slice(0, 5);
   const hasData = visibleTransactions.length > 0;
 
