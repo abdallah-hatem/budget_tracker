@@ -262,6 +262,28 @@ function StatisticsContent() {
               </ScrollView>
             )}
 
+            {/* Focused category → its month-by-month view */}
+            {cat !== null && (
+              <Pressable
+                testID="stats-open-category"
+                onPress={() => router.push({ pathname: '/category/[slug]', params: { slug: cat } })}
+                accessibilityRole="button"
+                style={{
+                  flexDirection: rtl ? 'row-reverse' : 'row',
+                  alignItems: 'center',
+                  alignSelf: rtl ? 'flex-end' : 'flex-start',
+                  gap: 4,
+                  minHeight: 44,
+                  marginTop: 6,
+                }}
+              >
+                <AppText weight="semibold" style={{ fontSize: 14, color: ACCENT }}>
+                  {t('cv.open', locale).replace('{name}', categoryLabel(cat, locale))}
+                </AppText>
+                <MaterialCommunityIcons name={rtl ? 'chevron-left' : 'chevron-right'} size={18} color={ACCENT} />
+              </Pressable>
+            )}
+
             {/* Highlights */}
             <Card className="mt-4">
               <AppText

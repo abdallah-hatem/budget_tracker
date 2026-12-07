@@ -442,6 +442,31 @@ export default function Dashboard() {
                               {categoryLabel(row.slug, locale)}
                             </Text>
                             <Money amount={row.total} tone="ink" sign="none" size={15} />
+                            {/* The row opens its transactions; this opens the
+                                category's month-by-month view. */}
+                            <Pressable
+                              testID={`category-details-${row.slug}`}
+                              onPress={() =>
+                                router.push({ pathname: '/category/[slug]', params: { slug: row.slug } })
+                              }
+                              accessibilityRole="button"
+                              accessibilityLabel={`${t('cv.details', locale)}: ${categoryLabel(row.slug, locale)}`}
+                              style={{
+                                width: 44,
+                                height: 44,
+                                marginVertical: -8,
+                                marginHorizontal: -8,
+                                borderRadius: 22,
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                              }}
+                            >
+                              <Ionicons
+                                name={rtl ? 'chevron-back' : 'chevron-forward'}
+                                size={18}
+                                color="#6B7672"
+                              />
+                            </Pressable>
                           </View>
                           {/* Progress bar */}
                           <View

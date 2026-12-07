@@ -107,6 +107,8 @@ function RootNavigator() {
       <Stack.Screen name="onboarding" options={{ gestureEnabled: false }} />
       <Stack.Screen name="statistics" options={{ presentation: 'card' }} />
       <Stack.Screen name="budgets" options={{ presentation: 'card' }} />
+      <Stack.Screen name="category/[slug]/index" options={{ presentation: 'card' }} />
+      <Stack.Screen name="category/[slug]/[month]" options={{ presentation: 'card' }} />
     </Stack>
   );
 }

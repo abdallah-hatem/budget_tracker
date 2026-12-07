@@ -8,11 +8,12 @@ import {
   resetIncludeNotCountedCache,
 } from '../../../src/features/dashboard/includeNotCounted';
 
+const mockRouter = { navigate: jest.fn(), push: jest.fn() };
 jest.mock('expo-router', () => {
   const { useEffect } = require('react');
   return {
     useFocusEffect: (cb: () => void) => { useEffect(() => { cb(); }, []); },
-    useRouter: () => ({ navigate: jest.fn(), push: jest.fn() }),
+    useRouter: () => mockRouter,
     useNavigation: () => ({ preload: jest.fn() }),
   };
 });
@@ -121,6 +122,17 @@ describe('Dashboard', () => {
     // Recent still lists every transaction regardless of the view.
     expect(screen.getByText('lunch')).toBeTruthy();
     expect(screen.getByText('June pay')).toBeTruthy();
+  });
+
+  it('the chevron on a category row opens that category\'s month view; the row itself still opens its transactions', () => {
+    mockRouter.navigate.mockClear();
+    mockRouter.push.mockClear();
+    render(<Dashboard />);
+    fireEvent.press(screen.getByTestId('category-details-food'));
+    expect(mockRouter.push).toHaveBeenCalledWith({ pathname: '/category/[slug]', params: { slug: 'food' } });
+    expect(mockRouter.navigate).not.toHaveBeenCalled();
+    fireEvent.press(screen.getByText('Food & Drink'));
+    expect(mockRouter.navigate).toHaveBeenCalledWith('/(tabs)/transactions');
   });
 
   it('toggles to the income view (income total + income breakdown)', () => {
