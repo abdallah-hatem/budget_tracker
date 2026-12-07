@@ -7,6 +7,7 @@ import { useTransactions } from '@/src/features/transactions/useTransactions';
 import { useMonthStart } from '@/src/features/dashboard/MonthStartProvider';
 import { useCategoriesVersion } from '@/src/features/categories/useCategoriesVersion';
 import { countsInTotals } from '@/src/lib/categories';
+import type { Transaction } from '@/src/types';
 
 /**
  * Loads budgets and pairs each with its cycle-to-date spend. Spend counts only
@@ -68,13 +69,7 @@ export function useBudgets(): {
     const weekCycle = weeklyCycle(now);
     return budgets.map((b) => {
       const cycle = b.period === 'weekly' ? weekCycle : monthCycle;
-      let spent = 0;
-      for (const t of txns ?? []) {
-        if (t.type !== 'expense' || t.status !== 'confirmed' || !countsInTotals(t)) continue;
-        if (new Date(t.occurred_at) < cycle.start) continue;
-        if (b.scope === 'category' && t.category_slug !== b.category_slug) continue;
-        spent += t.amount;
-      }
+      const spent = budgetSpend(txns ?? [], b, cycle.start);
       return {
         ...computeProgress(b, spent),
         cycle: {
@@ -87,4 +82,25 @@ export function useBudgets(): {
   }, [budgets, txns, now, startDay, categoriesVersion]);
 
   return { progress, loading, refresh };
+}
+
+/**
+ * A budget's spend this cycle: CONFIRMED expenses that count in totals
+ * (countsInTotals — no flagged category, no paired transfer, no loan money)
+ * dated on/after the cycle start, in the budget's category when it has one.
+ * Summed in whole piastres. Pure, so the budget rules unit-test directly.
+ */
+export function budgetSpend(
+  txns: Transaction[],
+  budget: Pick<Budget, 'scope' | 'category_slug'>,
+  cycleStart: Date,
+): number {
+  let cents = 0;
+  for (const t of txns) {
+    if (t.type !== 'expense' || t.status !== 'confirmed' || !countsInTotals(t)) continue;
+    if (new Date(t.occurred_at) < cycleStart) continue;
+    if (budget.scope === 'category' && t.category_slug !== budget.category_slug) continue;
+    cents += Math.round(t.amount * 100);
+  }
+  return cents / 100;
 }

@@ -13,6 +13,7 @@ import React from 'react';
 import { renderHook, act, waitFor } from '@testing-library/react-native';
 import * as Notifications from 'expo-notifications';
 import { useNotifications } from '../useNotifications';
+import { getPendingActions } from '../pendingActions';
 
 // ---------------------------------------------------------------------------
 // Mocks
@@ -41,11 +42,13 @@ jest.mock('../notifications', () => ({
 
 // Mock the transactions api so Confirm/Reject actions don't hit Supabase.
 const mockUpdateTransaction = jest.fn((..._args: unknown[]) => Promise.resolve({}));
-const mockDeleteTransaction = jest.fn((..._args: unknown[]) => Promise.resolve(undefined));
+const mockDeleteTransaction = jest.fn((..._args: unknown[]) => Promise.resolve(true));
+const mockUpdatePending = jest.fn((..._args: unknown[]) => Promise.resolve(true));
 const mockListTransactions = jest.fn((..._args: unknown[]) => Promise.resolve([]));
 jest.mock('@/src/features/transactions/api', () => ({
   updateTransaction: (...args: unknown[]) => mockUpdateTransaction(...args),
-  deleteTransaction: (...args: unknown[]) => mockDeleteTransaction(...args),
+  deletePendingTransaction: (...args: unknown[]) => mockDeleteTransaction(...args),
+  updatePendingTransaction: (...args: unknown[]) => mockUpdatePending(...args),
   listTransactions: (...args: unknown[]) => mockListTransactions(...args),
 }));
 
@@ -151,7 +154,7 @@ describe('useNotifications', () => {
     renderHook(() => useNotifications());
     await act(async () => { cb?.(makeActionResponse('quick:p1', 't7')); });
     await waitFor(() =>
-      expect(mockUpdateTransaction).toHaveBeenCalledWith('t7', {
+      expect(mockUpdatePending).toHaveBeenCalledWith('t7', {
         category_slug: 'food', type: 'expense', note: 'coffee', status: 'confirmed',
       }),
     );
@@ -192,6 +195,23 @@ describe('useNotifications', () => {
     await waitFor(() =>
       expect(mockUpdateTransaction).toHaveBeenCalledWith('t8', { status: 'confirmed' }),
     );
+  });
+
+  it('a late Reject / quick action that matches no PENDING row is dropped from the queue, not retried', async () => {
+    let cb: ((r: unknown) => void) | null = null;
+    (Notifications.addNotificationResponseReceivedListener as jest.Mock).mockImplementation(
+      (f: (r: unknown) => void) => { cb = f; return { remove: jest.fn() }; },
+    );
+    // The row was already confirmed (or linked to a loan) in the app: the
+    // status='pending' filter matches nothing.
+    mockDeleteTransaction.mockResolvedValueOnce(false);
+    mockUpdatePending.mockResolvedValueOnce(false);
+    renderHook(() => useNotifications());
+    await act(async () => { cb?.(makeActionResponse('reject', 't-done')); });
+    await act(async () => { cb?.(makeActionResponse('quick:p1', 't-done2', 'n2')); });
+    await waitFor(() => expect(mockDeleteTransaction).toHaveBeenCalledWith('t-done'));
+    await waitFor(() => expect(mockUpdatePending).toHaveBeenCalledWith('t-done2', expect.objectContaining({ status: 'confirmed' })));
+    await waitFor(async () => expect(await getPendingActions()).toEqual([]));
   });
 
   it('re-applies a background action on cold-start (getLastNotificationResponseAsync)', async () => {

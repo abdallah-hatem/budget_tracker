@@ -21,6 +21,12 @@ A transaction counts in a total only when **all** of these are true:
 3. Its category isn't "Don't count in totals" (§7), unless it's a recognised gain or the
    "Include not-counted" switch is on.
 4. On Home and in the widget only: its category isn't hidden from Home (§7).
+5. It isn't loan money (§8 "Lent money"): money lent, money paid back and the forgiveness offset
+   never count — on Home, in Statistics, the category view, budgets, the daily budget check,
+   the widget, the "Not counted" card and gain recognition — and the "Include not-counted"
+   switch does not bring them back. A forgiven remainder **does** count, as spending in the
+   category the user picked, in the month it was forgiven. The Transactions day subtotal also
+   leaves loan money out.
 
 ## Home
 

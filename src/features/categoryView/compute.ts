@@ -15,7 +15,7 @@
  *   - A day is the device-local calendar day (`localDayKey`, src/lib/day.ts).
  *   - Money is summed and compared in integer cents.
  *   - Only CONFIRMED rows count; one side of a matched internal transfer never
- *     counts (as `countsInTotals`).
+ *     counts, and neither does loan money (as `countsInTotals`).
  *
  * Which rows are "the amount":
  *   - expense category  → its expense rows;
@@ -27,6 +27,7 @@
 import type { Category, Transaction, TxnType } from '../../types';
 import { addMonth, currentMonthKey, monthRange, type MonthKey } from '../dashboard/monthRange';
 import { localDayKey } from '../../lib/day';
+import { isLoanMoney } from '../../lib/loanMoney';
 import { gainTransactions } from '../categories/gains';
 import { computeProgress } from '../budgets/progress';
 import type { Budget, BudgetProgress } from '../budgets/types';
@@ -62,7 +63,8 @@ function baseRows(txns: Transaction[], slug: string): Transaction[] {
       t.status === 'confirmed' &&
       t.category_slug === slug &&
       !t.is_internal_transfer &&
-      !t.is_recognized_gain,
+      !t.is_recognized_gain &&
+      !isLoanMoney(t),
   );
 }
 

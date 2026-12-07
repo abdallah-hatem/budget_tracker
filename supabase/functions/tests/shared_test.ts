@@ -41,3 +41,8 @@ Deno.test("corsHeaders allows the headers functions.invoke sends", () => {
   assert(allowed.includes("x-client-info"));
   assert(allowed.includes("content-type"));
 });
+
+Deno.test("system (loan) slugs are never offered to the AI", async () => {
+  const { SYSTEM_SLUGS } = await import("../_shared/categories.ts");
+  for (const s of SYSTEM_SLUGS) assert(!CATEGORY_SLUGS.includes(s));
+});

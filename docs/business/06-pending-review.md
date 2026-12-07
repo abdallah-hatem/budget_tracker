@@ -32,6 +32,9 @@ Long-pressing the "New transaction to review" notification offers:
 - **Lost actions are retried.** An action tapped from the notification is saved on the device
   before it runs. If it fails (no network, app killed), it's retried at the next launch and on
   every return to the app.
+- **Late actions only touch pending items.** Reject and quick actions apply only while the item
+  is still pending. If it was confirmed, edited or linked to a loan in the meantime, the action
+  does nothing and is dropped from the queue (it is not retried).
 - **Queue limits:** at most 50 actions can wait. A repeated action on the same item replaces the
   earlier one.
 - **Badge:** it drops by one as soon as the action is tapped.

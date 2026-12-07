@@ -2,6 +2,7 @@
 // IMPORTANT: This list MUST stay in sync with supabase/seed.sql and
 // supabase/functions/_shared/categories.ts. The unit test guards this contract.
 import type { Category, Transaction } from '../types';
+import { isLoanMoney } from './loanMoney';
 
 export const CATEGORIES: Category[] = [
   // Expense
@@ -26,6 +27,25 @@ export const CATEGORIES: Category[] = [
   { slug: 'other_income',  name_en: 'Other income',      name_ar: 'دخل آخر',          kind: 'income',  icon: 'dots-horizontal',  color: '#5B8C7B', sort_order: 50 },
 ];
 
+/**
+ * System categories: built-in rows (in supabase/seed.sql + migration 0027) that
+ * the app files loan money under. They are NOT in CATEGORIES, so no picker,
+ * filter or the AI ever offers them; they only resolve by slug (label, icon).
+ * Loan money never counts in a total whatever its category (src/lib/loanMoney.ts).
+ */
+export const SYSTEM_CATEGORIES: Category[] = [
+  { slug: 'loan_out', name_en: 'Loan', name_ar: 'Loan', kind: 'expense', icon: 'hand-coin-outline', color: '#6B7672', sort_order: 900 },
+  { slug: 'loan_in',  name_en: 'Loan paid back', name_ar: 'Loan paid back', kind: 'income', icon: 'hand-coin-outline', color: '#6B7672', sort_order: 900 },
+];
+
+export const LOAN_OUT_SLUG = 'loan_out';
+export const LOAN_IN_SLUG = 'loan_in';
+
+/** True for a system (never pickable) category. */
+export function isSystemSlug(slug: string): boolean {
+  return SYSTEM_CATEGORIES.some((c) => c.slug === slug);
+}
+
 // ---------------------------------------------------------------------------
 // Runtime registry: built-ins (above) + the signed-in user's CUSTOM categories,
 // loaded from the DB by CategoriesProvider. All lookups below resolve against
@@ -38,7 +58,7 @@ function indexBySlug(list: Category[]): Record<string, Category> {
   return Object.fromEntries(list.map((c) => [c.slug, c]));
 }
 
-let bySlug: Record<string, Category> = indexBySlug(CATEGORIES);
+let bySlug: Record<string, Category> = indexBySlug([...CATEGORIES, ...SYSTEM_CATEGORIES]);
 
 // Slugs of custom categories flagged "Don't count in totals". Rebuilt whenever
 // the registry changes so the per-transaction check below is a Set lookup.
@@ -74,7 +94,7 @@ export function getCategoriesVersion(): number {
 /** Replace the registered custom categories (called on load + after CRUD). */
 export function setCustomCategories(list: Category[]): void {
   customCategories = list;
-  bySlug = indexBySlug([...CATEGORIES, ...list]);
+  bySlug = indexBySlug([...CATEGORIES, ...SYSTEM_CATEGORIES, ...list]);
   excludedSlugs = new Set(list.filter((c) => c.exclude_from_totals === true).map((c) => c.slug));
   noGainSet = new Set(
     list.filter((c) => c.exclude_from_totals === true && c.count_gain === false).map((c) => c.slug),
@@ -99,16 +119,23 @@ export function noGainSlugs(): ReadonlySet<string> {
  * The single "does this transaction count toward money totals?" rule shared by
  * the dashboard, statistics, budgets and the widget. False for one side of a
  * matched internal transfer and for a category flagged "Don't count in totals"
- * — both are money moved, not spent or earned. Such rows still show in lists;
+ * — both are money moved, not spent or earned — and for loan money (lent,
+ * paid back; src/lib/loanMoney.ts). Such rows still show in lists;
  * only aggregation skips them. The one exception is a synthetic gain row
  * (`is_recognized_gain`, from src/features/categories/gains.ts): the part of
  * a flagged category's returns above what was paid in counts as income.
  * `excluded` defaults to the live registry.
  */
 export function countsInTotals(
-  txn: Pick<Transaction, 'category_slug' | 'is_internal_transfer' | 'is_recognized_gain'>,
+  txn: Pick<
+    Transaction,
+    'category_slug' | 'is_internal_transfer' | 'is_recognized_gain' | 'loan_id' | 'loan_role'
+  >,
   excluded: ReadonlySet<string> = excludedSlugs,
 ): boolean {
+  // Loan money first: no `excluded` set (not even the empty one the "Include
+  // not-counted" switch passes) can make it count.
+  if (isLoanMoney(txn)) return false;
   if (txn.is_recognized_gain) return true;
   if (txn.is_internal_transfer) return false;
   return !excluded.has(txn.category_slug);

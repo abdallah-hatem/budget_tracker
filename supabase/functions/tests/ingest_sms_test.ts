@@ -9,6 +9,7 @@ import {
   extractTransferReference,
   isInstantTransfer,
   chooseInternalTransferMatch,
+  findMatchingTransfer,
   type InternalTransferCandidate,
   type ExpoPushMessage,
   type IngestDeps,
@@ -1256,3 +1257,67 @@ Deno.test(
     assertEquals(a === b, false, "this would silently swallow a real transaction");
   },
 );
+
+// ---------------------------------------------------------------------------
+// InstaPay pairing never picks a row linked to a loan (Lent money)
+// ---------------------------------------------------------------------------
+
+/** A recording stand-in for the PostgREST builder over in-memory rows. */
+function fakeTransfersDb(rows: Record<string, unknown>[]) {
+  const calls: string[] = [];
+  return {
+    calls,
+    from(_table: string) {
+      const filters: ((r: Record<string, unknown>) => boolean)[] = [];
+      const b = {
+        select: (_c: string) => b,
+        eq: (c: string, v: unknown) => {
+          calls.push(`eq ${c}`);
+          filters.push((r) => r[c] === v);
+          return b;
+        },
+        neq: (c: string, v: unknown) => {
+          filters.push((r) => r[c] !== v);
+          return b;
+        },
+        is: (c: string, v: unknown) => {
+          calls.push(`is ${c}`);
+          filters.push((r) => (v === null ? r[c] == null : r[c] === v));
+          return b;
+        },
+        gte: (c: string, v: string) => {
+          filters.push((r) => String(r[c]) >= v);
+          return b;
+        },
+        lte: (c: string, v: string) => {
+          filters.push((r) => String(r[c]) <= v);
+          return b;
+        },
+        order: () => b,
+        limit: () => b,
+        then: (res: (v: { data: unknown; error: null }) => unknown) =>
+          Promise.resolve({ data: rows.filter((r) => filters.every((f) => f(r))), error: null }).then(res),
+      };
+      return b;
+    },
+  };
+}
+
+Deno.test("findMatchingTransfer skips a row already linked to a loan", async () => {
+  const at = "2026-12-07T10:00:00.000Z";
+  const base = { user_id: "u1", source: "sms", type: "expense", amount: 500, is_internal_transfer: false, occurred_at: at };
+  const candidate: InternalTransferCandidate = {
+    userId: "u1",
+    amount: 500,
+    type: "income",
+    transferReference: "REF1",
+    occurredAt: at,
+    transactionId: "in-1",
+  };
+  const db = fakeTransfersDb([{ ...base, id: "lent", transfer_reference: "REF1", loan_id: "loan-1" }]);
+  assertEquals(await findMatchingTransfer(db, candidate), null);
+  assert(db.calls.includes("is loan_id"));
+  // Control: the same row with no loan link pairs.
+  const free = fakeTransfersDb([{ ...base, id: "free", transfer_reference: "REF1", loan_id: null }]);
+  assertEquals(await findMatchingTransfer(free, candidate), { id: "free" });
+});

@@ -32,6 +32,8 @@
   - an optional Home card;
   - a daily server check with alerts, spike and frequency insights, and a weekly recap.
 - The iOS home-screen widget.
+- Lent money: loans to friends with repayments, due dates, forgiveness into a chosen category,
+  a Settings entry and a Home "Owed to you" row (loan money never counts in totals).
 - English and Arabic with right-to-left layout. Hide amounts. A forced-update gate.
 
 ## Planned

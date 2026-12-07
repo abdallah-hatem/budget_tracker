@@ -39,3 +39,10 @@ export const FALLBACK_EXPENSE_SLUG = "other_expense";
 
 /** Fallback slug for an unrecognised / missing income category. */
 export const FALLBACK_INCOME_SLUG = "other_income";
+
+/**
+ * System categories (loan money, migration 0027). Rows exist in the categories
+ * table and in src/lib/categories.ts (SYSTEM_CATEGORIES), but they are
+ * deliberately NOT in CATEGORY_SLUGS: the AI must never file a capture as a loan.
+ */
+export const SYSTEM_SLUGS = ["loan_out", "loan_in"] as const;

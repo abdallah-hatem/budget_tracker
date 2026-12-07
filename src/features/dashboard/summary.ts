@@ -1,5 +1,6 @@
 import type { Transaction } from '../../types';
 import { countsInTotals, excludedFromTotalsSlugs } from '../../lib/categories';
+import { isLoanMoney } from '../../lib/loanMoney';
 
 export interface CategoryTotal {
   slug: string;
@@ -119,6 +120,8 @@ export function notCountedTotals(
   let any = false;
   for (const tx of txns) {
     if (tx.status !== 'confirmed' || tx.is_internal_transfer || tx.is_recognized_gain) continue;
+    // Loan money never shows as "not counted" either (it is its own thing).
+    if (isLoanMoney(tx)) continue;
     if (!excluded.has(tx.category_slug)) continue;
     if (hidden?.has(tx.category_slug)) continue;
     any = true;

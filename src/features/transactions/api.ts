@@ -77,6 +77,38 @@ export async function deleteTransaction(id: string): Promise<void> {
 }
 
 /**
+ * Delete a row ONLY while it is still pending (a notification "Reject" that
+ * may run late, after the user already confirmed or linked the row in the
+ * app). Returns false when nothing matched — the caller then drops the action
+ * rather than retrying it forever.
+ */
+export async function deletePendingTransaction(id: string): Promise<boolean> {
+  const { data, error } = await supabase
+    .from('transactions')
+    .delete()
+    .eq('id', id)
+    .eq('status', 'pending')
+    .select('id');
+  if (error) throw new Error(error.message);
+  return (data ?? []).length > 0;
+}
+
+/** Update a row ONLY while it is still pending (a notification quick action). False when nothing matched. */
+export async function updatePendingTransaction(
+  id: string,
+  patch: Partial<NewTransaction>,
+): Promise<boolean> {
+  const { data, error } = await supabase
+    .from('transactions')
+    .update(patch)
+    .eq('id', id)
+    .eq('status', 'pending')
+    .select('id');
+  if (error) throw new Error(error.message);
+  return (data ?? []).length > 0;
+}
+
+/**
  * PostgREST caps every response at `max_rows` (1000 on Supabase), silently.
  * Lists are therefore read page by page until a short page comes back.
  */

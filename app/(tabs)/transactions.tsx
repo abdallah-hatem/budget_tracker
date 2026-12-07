@@ -22,6 +22,7 @@ import { localDayKey } from '../../src/lib/day';
 import { useSession } from '../../src/features/auth/SessionProvider';
 import { monthRange, addMonth, currentMonthKey, type MonthKey } from '../../src/features/dashboard/monthRange';
 import { useMonthStart } from '../../src/features/dashboard/MonthStartProvider';
+import { hiddenFromLists, isLoanMoney } from '../../src/lib/loanMoney';
 import { consumeCategoryNavIntent } from '../../src/features/transactions/categoryNavIntent';
 import { t, isRTL } from '../../src/lib/i18n';
 import { Screen, Pill, EmptyState, TransactionRow, Money, PressableScale, ViewToggle, ListSkeleton } from '../../src/ui';
@@ -131,7 +132,7 @@ export default function TransactionsScreen() {
   // Matched card-payment pairs are internal bookkeeping, not spending rows.
   // They remain in the database but stay out of the normal user-facing list.
   const sections = useMemo(
-    () => groupByDay((data ?? []).filter((txn) => !txn.is_internal_transfer)),
+    () => groupByDay((data ?? []).filter((txn) => !hiddenFromLists(txn))),
     [data],
   );
 
@@ -270,7 +271,9 @@ export default function TransactionsScreen() {
           stickySectionHeadersEnabled={false}
           renderSectionHeader={({ section }) => {
             const dayTxns = section.data;
+            // Loan money is listed but never counts in a total (§12).
             const subtotal = dayTxns.reduce((sum, txn) => {
+              if (isLoanMoney(txn)) return sum;
               return sum + (txn.type === 'income' ? txn.amount : -txn.amount);
             }, 0);
             const isPositive = subtotal >= 0;
