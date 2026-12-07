@@ -8,6 +8,7 @@ import { useVisibleCategories } from '../categories/hiddenCategories';
 import { t, isRTL } from '../../lib/i18n';
 import { CategoryAvatar, PressableScale, NumericInput } from '../../ui';
 import { DateTimeField } from '../../ui/DateTimeField';
+import { LoanTxnSheet } from '../loans/LoanTxnSheet';
 import { FONT } from '../../lib/font';
 import type { Transaction, TxnType, Locale, AccountBalance } from '../../types';
 
@@ -108,6 +109,12 @@ export function EditTransactionSheet({ transaction, locale, onDone, onCancel, co
     } finally {
       setBusy(false);
     }
+  }
+
+  // A loan row is read-only here except its note (decision 13): its money is
+  // changed on the loan, so the money rules can't be bypassed from the list.
+  if (transaction.loan_id) {
+    return <LoanTxnSheet transaction={transaction} locale={locale} onDone={onDone} onCancel={onCancel} />;
   }
 
   return (
