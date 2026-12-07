@@ -57,3 +57,5 @@ export type { ViewToggleProps } from './ViewToggle';
 // NOTE: FloatingTabBar is intentionally NOT re-exported here — it pulls in the
 // PendingProvider -> supabase -> AsyncStorage chain, which poisons unit tests
 // that import the barrel. Import it directly: `@/src/ui/FloatingTabBar`.
+
+export { SheetCloseButton } from './SheetCloseButton';

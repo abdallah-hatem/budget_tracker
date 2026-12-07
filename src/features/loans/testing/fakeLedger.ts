@@ -8,7 +8,10 @@
  *   - the default-account trigger (0004): an insert without account_id lands in
  *     the user's default account;
  *   - the loan guard + delete-guard triggers, create_loan() and delete_loan()
- *     from migration 0027 (keep in step with supabase/migrations/0027_loans.sql);
+ *     from migration 0027, as redefined by 0028 (a pending row may be linked
+ *     only by the write that confirms it; keep in step with
+ *     supabase/migrations/0027_loans.sql and 0028_loans_link_pending.sql);
+ *   - clear_raw_text_on_confirm (0013): a confirmed row never keeps raw_text;
  *     the server clock is `now` (setNow), real time by default;
  *   - the account_balances view formula (0024): opening + confirmed income −
  *     confirmed expenses, paired transfers left out.
@@ -59,7 +62,7 @@ export function createFakeLedger(seed: {
     categories: [...(seed.categories ?? [])],
   };
 
-  // ── 0027 loan guard, mirrored ────────────────────────────────────────────
+  // ── 0027 loan guard (as redefined by 0028), mirrored ─────────────────────
   const isForgiven = (loanId: string) =>
     tables.transactions.some((t) => t.loan_id === loanId && t.loan_role === 'forgive' && t.status === 'confirmed');
 
@@ -70,7 +73,13 @@ export function createFakeLedger(seed: {
     }
     if (next.loan_id == null) return;
     if (prev && prev.loan_id != null && prev.loan_id !== next.loan_id) throw new GuardError('loan_already_linked');
+    // 0028: a pending row is linked only by the same write that confirms it.
+    if (prev && prev.loan_id == null && prev.status === 'pending' && next.status !== 'confirmed') {
+      throw new GuardError('loan_pending');
+    }
     if (next.status !== 'confirmed') throw new GuardError('loan_pending');
+    // 0028: a loan row never keeps the original message text.
+    next.raw_text = null;
     if (next.is_internal_transfer) throw new GuardError('loan_internal_transfer');
     const role = next.loan_role;
     if (((role === 'lend' || role === 'forgive') && next.type !== 'expense') ||
@@ -153,6 +162,7 @@ export function createFakeLedger(seed: {
         ...raw,
       };
       if (r.account_id == null) r.account_id = defaultAccount(currentUser);
+      if (r.status === 'confirmed') r.raw_text = null; // 0013
       if (!(Number(r.amount) > 0)) throw new GuardError('amount check');
       if ((r.loan_id == null) !== (r.loan_role == null)) throw new GuardError('transactions_loan_pair_ck');
       return r;
@@ -249,6 +259,7 @@ export function createFakeLedger(seed: {
             if ((r.loan_id == null) !== (r.loan_role == null) && this.table === 'transactions') {
               throw new GuardError('transactions_loan_pair_ck');
             }
+            if (this.table === 'transactions' && r.status === 'confirmed') r.raw_text = null; // 0013
             if (this.table === 'transactions') guard(r as unknown as Transaction, prev);
           }
         } catch (e) {
@@ -315,12 +326,16 @@ export function createFakeLedger(seed: {
         tables.transactions.push(r);
       } else {
         const t = tables.transactions.find(
-          (x) => x.id === args.p_txn_id && x.user_id === currentUser && x.type === 'expense' && x.status === 'confirmed' && x.loan_id == null,
+          (x) =>
+            x.id === args.p_txn_id && x.user_id === currentUser && x.type === 'expense' &&
+            (x.status === 'confirmed' || x.status === 'pending') && !x.is_internal_transfer && x.loan_id == null,
         );
         if (!t) throw new GuardError('loan_link_not_allowed');
         const prev = { ...t };
+        // 0028: the same update links, confirms and clears the message text.
         Object.assign(t, {
           loan_original_category: t.category_slug, category_slug: 'loan_out', loan_id: loan.id, loan_role: 'lend', loan_linked: true,
+          status: 'confirmed', raw_text: null,
         });
         guard(t, prev);
       }

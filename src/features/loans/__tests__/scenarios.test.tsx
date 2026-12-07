@@ -454,12 +454,12 @@ describe('D. Linking', () => {
     expect(v.lend?.account_id).toBe('acc-cib');
   });
 
-  it('scenario 26 — pending payments are not offered', async () => {
-    const p = w.add('expense', 700, 'food', '2026-12-05', 'Main', { status: 'pending' });
-    expect(linkCandidates(w.rows(), 'expense', now(), excludedFromTotalsSlugs(), SYSTEM).map((t) => t.id)).not.toContain(p.id);
-    await refused(lendFromPayment({ name: 'Ali', dueDate: null, note: null, txn: p, today: now() }), 'linkNotAllowed');
-    w.ledger.tables.transactions.find((t) => t.id === p.id)!.status = 'confirmed';
+  it('scenario 26 — pending payments ARE offered, and linking one confirms it (DECISION 2026-12-08)', async () => {
+    const p = w.add('expense', 700, 'food', '2026-12-05', 'Main', { status: 'pending', raw_text: 'CIB: EGP 700 debited' });
     expect(linkCandidates(w.rows(), 'expense', now(), excludedFromTotalsSlugs(), SYSTEM).map((t) => t.id)).toContain(p.id);
+    await lendFromPayment({ name: 'Ali', dueDate: null, note: null, txn: p, today: now() });
+    const row = w.rows().find((t) => t.id === p.id)!;
+    expect(row).toMatchObject({ status: 'confirmed', raw_text: null, loan_role: 'lend', loan_linked: true });
   });
 
   it('scenario 27 — a payment already linked is not offered twice; a forced attempt is refused', async () => {
@@ -907,12 +907,18 @@ describe('I. Arithmetic, pending, privacy', () => {
     expect(toCents(100.01)).toBe(10001);
   });
 
-  it('scenario 56 — pending items never count toward loans', async () => {
+  it('scenario 56 — pending items never count toward loans while pending (linking confirms — DECISION 2026-12-08)', async () => {
     const l = (await lend('Omar', 3000, '2026-12-01')).id;
     const p = w.add('income', 1000, 'transfer_in', '2026-12-05', 'CIB', { status: 'pending' });
     expect(view(l).owedC).toBe(300000);
-    expect(linkCandidates(w.rows(), 'income', now(), excludedFromTotalsSlugs(), SYSTEM).map((t) => t.id)).not.toContain(p.id);
-    await refused(repayFromPayment({ loanId: l, txn: p, today: now() }), 'linkNotAllowed');
+    // A pending row can't be put into a loan while it stays pending…
+    const raw = await w.ledger.client.from('transactions').update({ loan_id: l, loan_role: 'repay' }).eq('id', p.id);
+    expect(raw.error?.message).toContain('loan_pending');
+    expect(view(l).owedC).toBe(300000);
+    // …only by the write that confirms it.
+    await repayFromPayment({ loanId: l, txn: p, today: now() });
+    expect(view(l).owedC).toBe(200000);
+    expect(w.rows().find((t) => t.id === p.id)?.status).toBe('confirmed');
     // A linked row can't be set back to pending.
     const lendRow = loanRows()[0];
     const { error } = await w.ledger.client.from('transactions').update({ status: 'pending' }).eq('id', lendRow.id);

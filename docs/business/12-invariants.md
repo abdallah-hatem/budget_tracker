@@ -38,4 +38,5 @@ first.
     or the forgiveness offset) is left out of every total, budget, alert and insight, whatever
     its category and whatever the "Include not-counted" switch says. Only a forgiven remainder
     counts, as spending. The database refuses a loan whose repayments and forgiveness exceed
-    what was lent.
+    what was lent. A loan only ever holds confirmed transactions: a pending item joins one only
+    in the same write that confirms it (and clears its message text, rule 13).

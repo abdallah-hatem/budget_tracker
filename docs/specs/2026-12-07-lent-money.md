@@ -94,3 +94,56 @@ Numbers refer to the SPEC GAP list in `2026-12-07-lent-money-scenarios.md`.
 20. Account deleted: the line reads "from a deleted account".
 21. Forgiveness is an ordinary expense to budgets: it follows whatever cycle logic budget-check already
     uses (no new rule).
+
+## 2026-12-08 — pending items and closable sheets
+
+The owner, after the first OTA: "when I press already in the app it opens a sheet that I can't
+close, also I would like the option to add a pending transaction right to the loans".
+
+### Bug: loan sheets couldn't be closed
+
+The loan sheets (Lend, Got money back, Edit, Forgive) closed only by tapping the backdrop, and a
+long "Already in the app?" list grew the sheet until the backdrop was almost gone.
+
+- Every loan sheet has a 44pt close (×) in its header, on the right (as the capture "Added"
+  card), labelled "Close". The header stays put while the body scrolls.
+- The sheet's top stays at least the status-bar inset + 48pt below the top of the screen, so
+  the backdrop is always there to tap.
+- Pick lists: "Enter it manually instead" is the first thing in the list; then the 20 most recent
+  payments; "Show more" reveals 20 more at a time.
+- The whole class: every other `<Modal>` sheet without a close control got the same ×
+  (the transaction edit sheet in Pending / Transactions / the capture card, the loan-row edit
+  sheet, the month picker). A static test fails if any `<Modal>` in app/ or src/ renders no
+  close control (`SheetCloseButton`, or a testID ending in -close / -cancel / -dismiss);
+  exceptions are allow-listed with a reason (only the one-time mic tooltip, which is a
+  tap-anywhere overlay, not a sheet).
+
+### Feature: put a pending item straight into a loan
+
+Decisions (owner, 2026-12-08 — these replace decision 6's "excluding pending"):
+
+1. **Pick lists include pending items.** Lend's list (expenses) and Got money back's (income)
+   also show pending items of the right type, tagged "Pending". The other exclusions are
+   unchanged: last 60 days, no paired internal transfers, nothing already linked to a loan, no
+   "Don't count in totals" categories.
+2. **Linking a pending item confirms it in the same step**, exactly as Confirm does (§6): status
+   becomes confirmed and the original message text is cleared (§12 rule 13). It leaves the
+   Pending list and the badge. A loan still never holds a pending row.
+3. **From the Pending screen**, each item a pick list could offer gets "Add to loans":
+   - an expense opens Lend with that item already picked, for a new loan;
+   - an income opens a short chooser of open loans (friend's name + what's left), then Got money
+     back with the item already picked;
+   - no open loans: it says so and offers nothing else.
+   Cancelling at any step leaves the item pending and untouched (nothing is written before Save).
+4. **Database: migration 0028** (`0028_loans_link_pending.sql`; 0027 is live and untouched).
+   `create_loan` may link a pending expense, confirming it and clearing `raw_text` in the same
+   UPDATE; the loan guard allows a pending row to get a `loan_id` only in the UPDATE that sets
+   `status = 'confirmed'`, still refuses one that stays pending, and nulls `raw_text` on any loan
+   row. Every 0027 guard (trigger names and order, delete guard, cascades, `app.deleting_loan`,
+   the `user_id` default) is unchanged. The repayment link is a plain UPDATE from the app that
+   sets `status = 'confirmed'` and `raw_text = null` with the link.
+5. English strings only (`loans.*`; `ar` reuses the English).
+
+**Rollout order:** run 0028 on production **before** shipping the JS by OTA. Against 0027 alone,
+linking a pending expense from Lend is refused ("That payment can't be picked"); the repayment
+path already works on 0027.

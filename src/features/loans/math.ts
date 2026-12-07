@@ -284,8 +284,9 @@ export function forgiveAmountCents(view: Pick<LoanView, 'owedC' | 'open'>): numb
 }
 
 /**
- * Payments the "pick an existing payment" lists may offer (decision 6): the
- * last 60 days of CONFIRMED transactions of `type`, never a paired transfer,
+ * Payments the "pick an existing payment" lists may offer (decision 6, widened
+ * 2026-12-08): the last 60 days of CONFIRMED or PENDING transactions of `type`
+ * (linking a pending one confirms it in the same write), never a paired transfer,
  * never one already linked to a loan, never a "Don't count in totals" or a
  * system (loan) category. Newest first.
  */
@@ -304,7 +305,8 @@ export function linkCandidates(
   const todayDay = localDayKey(today);
   return txns
     .filter((t) => {
-      if (t.type !== type || t.status !== 'confirmed') return false;
+      if (t.type !== type) return false;
+      if (t.status !== 'confirmed' && t.status !== 'pending') return false;
       if (t.is_internal_transfer) return false;
       if (t.loan_id != null) return false;
       if (notCounted.has(t.category_slug) || system.has(t.category_slug)) return false;

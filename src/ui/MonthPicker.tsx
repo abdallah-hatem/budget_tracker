@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Modal, View, Text, Pressable } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { PressableScale } from './PressableScale';
+import { SheetCloseButton } from './SheetCloseButton';
 import { FONT } from '../lib/font';
 import { currentMonthKey, type MonthKey } from '../features/dashboard/monthRange';
 import { useMonthStart } from '../features/dashboard/MonthStartProvider';
@@ -66,8 +67,11 @@ export function MonthPicker({
             paddingBottom: 20 + insets.bottom,
           }}
         >
-          <View style={{ alignItems: 'center', marginBottom: 16 }}>
+          <View style={{ alignItems: 'center', justifyContent: 'center', minHeight: 44, marginBottom: 4 }}>
             <View style={{ width: 36, height: 4, borderRadius: 2, backgroundColor: '#2A3331' }} />
+            <View style={{ position: 'absolute', right: 0, top: 0 }}>
+              <SheetCloseButton testID="month-picker-close" onPress={onClose} />
+            </View>
           </View>
 
           {/* Year stepper — ‹ previous · next › (stable LTR) */}

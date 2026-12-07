@@ -8,6 +8,7 @@ import { useVisibleCategories } from '../categories/hiddenCategories';
 import { t, isRTL } from '../../lib/i18n';
 import { CategoryAvatar, PressableScale, NumericInput } from '../../ui';
 import { DateTimeField } from '../../ui/DateTimeField';
+import { SheetCloseButton } from '../../ui/SheetCloseButton';
 import { LoanTxnSheet } from '../loans/LoanTxnSheet';
 import { FONT } from '../../lib/font';
 import type { Transaction, TxnType, Locale, AccountBalance } from '../../types';
@@ -133,8 +134,8 @@ export function EditTransactionSheet({ transaction, locale, onDone, onCancel, co
         direction: rtl ? 'rtl' : 'ltr',
       }}
     >
-      {/* Drag handle */}
-      <View style={{ alignItems: 'center', marginBottom: 4 }}>
+      {/* Drag handle, with the close (×) on the right */}
+      <View style={{ alignItems: 'center', justifyContent: 'center', minHeight: 44, marginBottom: -8 }}>
         <View
           style={{
             width: 36,
@@ -143,6 +144,9 @@ export function EditTransactionSheet({ transaction, locale, onDone, onCancel, co
             backgroundColor: '#2A3331',
           }}
         />
+        <View style={{ position: 'absolute', right: 0, top: 0 }}>
+          <SheetCloseButton testID="edit-close" onPress={onCancel} />
+        </View>
       </View>
 
       {/* ── Type toggle — two pills ── */}

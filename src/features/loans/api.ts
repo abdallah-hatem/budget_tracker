@@ -1,7 +1,7 @@
 /**
  * Lent money — reads and writes. Every write is checked twice: here (fresh
- * state, friendly message) and by the database guard trigger (0027), which
- * refuses over-repayment, a second forgive, pending rows and re-linking even
+ * state, friendly message) and by the database guard trigger (0027, redefined in 0028), which
+ * refuses over-repayment, a second forgive, a row left pending and re-linking even
  * when two requests race (a double-tapped Save).
  */
 import { supabase } from '../../lib/supabase';
@@ -78,6 +78,15 @@ export function toLoanError(message: string): Error {
 
 const SYSTEM_SLUGS: ReadonlySet<string> = new Set(SYSTEM_CATEGORIES.map((c) => c.slug));
 
+/**
+ * Statuses a pick list may offer (2026-12-08): confirmed payments, and pending
+ * items — linking a pending one confirms it in the same write.
+ */
+const LINKABLE_STATUSES = ['confirmed', 'pending'];
+
+/** What Confirm does to a row (§6, §12 rule 13): confirmed, message text gone. */
+const CONFIRM_PATCH = { status: 'confirmed' as const, raw_text: null };
+
 export async function listLoans(): Promise<Loan[]> {
   const { data, error } = await supabase
     .from('loans')
@@ -125,7 +134,8 @@ export interface LoanDetails {
 }
 
 /**
- * The loan and its money out in one database transaction (create_loan, 0027):
+ * The loan and its money out in one database transaction (create_loan, 0027;
+ * 0028 lets it link a pending expense, confirming it in the same update):
  * a new expense, or the existing payment `txnId` linked to it. A failure
  * leaves nothing behind.
  */
@@ -164,7 +174,8 @@ export async function lendMoney(
 
 /**
  * Turn an existing payment into loan money: nothing new is created, so the
- * money never leaves (or arrives in) the account twice. Its category is kept
+ * money never leaves (or arrives in) the account twice. A pending item is
+ * confirmed in the same update (it leaves the Pending list and the badge). Its category is kept
  * in `loan_original_category` so unlinking puts it back. Only a payment the
  * pick list may offer can be linked.
  */
@@ -187,10 +198,15 @@ async function linkPayment(
       loan_linked: true,
       loan_original_category: txn.category_slug,
       category_slug: role === 'lend' ? LOAN_OUT_SLUG : LOAN_IN_SLUG,
+      // A pending item is confirmed by the same write, exactly as Confirm on
+      // the Pending screen does (§6): status → confirmed, and the original
+      // message text is cleared (§12 rule 13; the 0013 trigger and the 0028
+      // loan guard clear it server-side too).
+      ...CONFIRM_PATCH,
     })
     .eq('id', txn.id)
     .is('loan_id', null)
-    .eq('status', 'confirmed')
+    .in('status', LINKABLE_STATUSES)
     .select('id');
   if (error) throw toLoanError(error.message);
   if (!data || data.length === 0) throw new LoanRuleError('linkNotAllowed');
@@ -365,7 +381,7 @@ export async function listRecentForLinking(
     .from('transactions')
     .select('*')
     .eq('type', type)
-    .eq('status', 'confirmed')
+    .in('status', LINKABLE_STATUSES)
     .is('loan_id', null)
     .gte('occurred_at', from.toISOString())
     .order('occurred_at', { ascending: false })

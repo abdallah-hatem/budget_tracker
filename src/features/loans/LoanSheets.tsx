@@ -14,13 +14,16 @@ import {
   Text,
   TextInput,
   View,
+  useWindowDimensions,
 } from 'react-native';
 import DateTimePicker, {
   DateTimePickerAndroid,
   type DateTimePickerEvent,
 } from '@react-native-community/datetimepicker';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Ionicons } from '@expo/vector-icons';
 import { AppText, CategoryAvatar, Money, NumericInput, PressableScale } from '../../ui';
+import { SheetCloseButton } from '../../ui/SheetCloseButton';
 import { DateTimeField } from '../../ui/DateTimeField';
 import { FONT } from '../../lib/font';
 import { t } from '../../lib/i18n';
@@ -98,11 +101,18 @@ export function SheetFrame({
   testID?: string;
 }) {
   const insets = useSafeAreaInsets();
+  const { height } = useWindowDimensions();
+  // The sheet's top stays at least insets.top + SHEET_TOP_GAP below the top of
+  // the screen, so a long pick list never covers the backdrop: tapping above
+  // the sheet always closes it (and the × in the header always does).
+  const maxHeight = Math.max(0, height - insets.top - SHEET_TOP_GAP);
+  const closeID = `${testID ?? 'loan-sheet'}-close` as const;
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
       <View style={{ flex: 1, justifyContent: 'flex-end' }}>
         <Pressable
-          accessibilityLabel={t('loans.cancel', 'en')}
+          testID={testID ? `${testID}-backdrop` : undefined}
+          accessibilityLabel={t('loans.close', 'en')}
           onPress={onClose}
           style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.55)' }}
         />
@@ -113,20 +123,26 @@ export function SheetFrame({
             backgroundColor: C.overlay,
             borderTopLeftRadius: 28,
             borderTopRightRadius: 28,
-            maxHeight: '92%',
+            maxHeight,
           }}
         >
-          <ScrollView
-            keyboardShouldPersistTaps="handled"
-            automaticallyAdjustKeyboardInsets
-            contentContainerStyle={{ paddingTop: 12, paddingHorizontal: 20, paddingBottom: 28 + insets.bottom, gap: 16 }}
-          >
+          {/* Header stays put above the scrolling body, so × is always reachable. */}
+          <View style={{ paddingTop: 12, paddingHorizontal: 20, paddingBottom: 4, gap: 8 }}>
             <View style={{ alignItems: 'center' }}>
               <View style={{ width: 36, height: 4, borderRadius: 2, backgroundColor: C.border }} />
             </View>
-            <AppText weight="bold" style={{ fontSize: 20 }}>
-              {title}
-            </AppText>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+              <AppText weight="bold" numberOfLines={2} style={{ fontSize: 20, flex: 1 }}>
+                {title}
+              </AppText>
+              <SheetCloseButton testID={closeID} label={t('loans.close', 'en')} onPress={onClose} />
+            </View>
+          </View>
+          <ScrollView
+            keyboardShouldPersistTaps="handled"
+            automaticallyAdjustKeyboardInsets
+            contentContainerStyle={{ paddingTop: 8, paddingHorizontal: 20, paddingBottom: 28 + insets.bottom, gap: 16 }}
+          >
             {children}
           </ScrollView>
         </Pressable>
@@ -134,6 +150,11 @@ export function SheetFrame({
     </Modal>
   );
 }
+
+/** Minimum gap between the status bar and the sheet's top edge (pt). */
+export const SHEET_TOP_GAP = 48;
+/** The pick lists show this many payments at first, and this many more per "Show more". */
+export const PICK_PAGE = 20;
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
@@ -288,13 +309,16 @@ function PaymentLine({
   locale: Locale;
   today: Date;
   active: boolean;
-  onPress: () => void;
+  /** Omitted: the line is shown, not tappable (a payment picked for you). */
+  onPress?: () => void;
 }) {
   const title = txn.note?.trim() ? txn.note : categoryLabel(txn.category_slug, locale);
+  const pending = txn.status === 'pending';
   return (
     <PressableScale
       testID={`loan-pick-${txn.id}`}
       onPress={onPress}
+      disabled={!onPress}
       style={{
         flexDirection: 'row',
         alignItems: 'center',
@@ -309,12 +333,102 @@ function PaymentLine({
         <AppText weight="semibold" numberOfLines={1} style={{ fontSize: 14 }}>
           {title}
         </AppText>
-        <AppText className="text-ink2" style={{ fontSize: 12 }}>
-          {shortDay(localDayKey(txn.occurred_at), today)}
-        </AppText>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+          <AppText className="text-ink2" style={{ fontSize: 12 }}>
+            {shortDay(localDayKey(txn.occurred_at), today)}
+          </AppText>
+          {pending ? (
+            <View
+              testID={`loan-pick-pending-${txn.id}`}
+              style={{ paddingHorizontal: 6, paddingVertical: 1, borderRadius: 6, backgroundColor: C.warningSoft }}
+            >
+              <Text style={{ fontFamily: FONT.jakartaSb, fontSize: 11, color: C.warning }}>
+                {t('loans.pendingTag', locale)}
+              </Text>
+            </View>
+          ) : null}
+        </View>
       </View>
       <Money amount={txn.amount} tone={txn.type === 'income' ? 'accent' : 'ink'} sign="none" size={15} />
     </PressableScale>
+  );
+}
+
+/**
+ * "Already in the app?" list: the way back to manual entry first (always
+ * visible, at the top), then the PICK_PAGE most recent payments, with
+ * "Show more" revealing PICK_PAGE more at a time.
+ */
+function PickList({
+  prefix,
+  label,
+  candidates,
+  locale,
+  today,
+  onPick,
+  onManual,
+}: {
+  prefix: 'lend' | 'repay';
+  label: string;
+  candidates: Transaction[];
+  locale: Locale;
+  today: Date;
+  onPick: (t: Transaction) => void;
+  onManual: () => void;
+}) {
+  const [shown, setShown] = useState(PICK_PAGE);
+  return (
+    <Field label={label}>
+      <PressableScale
+        testID={`${prefix}-enter-new`}
+        accessibilityRole="button"
+        onPress={onManual}
+        style={{
+          flexDirection: 'row',
+          alignItems: 'center',
+          gap: 8,
+          paddingHorizontal: 14,
+          minHeight: 44,
+          borderRadius: 14,
+          borderWidth: 1,
+          borderColor: 'rgba(43,217,142,0.4)',
+          backgroundColor: C.accentSoft,
+        }}
+      >
+        <Ionicons name="create-outline" size={18} color={C.accent} />
+        <Text style={{ fontFamily: FONT.jakartaSb, fontSize: 14, color: C.accent }}>{t('loans.enterManually', locale)}</Text>
+      </PressableScale>
+      {candidates.length === 0 ? (
+        <AppText className="text-ink2" style={{ fontSize: 13 }}>
+          {t('loans.pickNone', locale)}
+        </AppText>
+      ) : (
+        <View style={{ gap: 8 }}>
+          {candidates.slice(0, shown).map((c) => (
+            <PaymentLine key={c.id} txn={c} locale={locale} today={today} active={false} onPress={() => onPick(c)} />
+          ))}
+        </View>
+      )}
+      {candidates.length > shown ? (
+        <View style={{ alignItems: 'flex-start' }}>
+          <Chip
+            testID={`${prefix}-show-more`}
+            label={fill(t('loans.showMore', locale), { n: String(Math.min(PICK_PAGE, candidates.length - shown)) })}
+            active={false}
+            onPress={() => setShown((s) => s + PICK_PAGE)}
+          />
+        </View>
+      ) : null}
+    </Field>
+  );
+}
+
+/** Under a picked pending item: saving also confirms it (§6). */
+function PendingNote({ locale }: { locale: Locale }) {
+  return (
+    <AppText testID="loan-pick-confirms" className="text-ink2" style={{ fontSize: 12, lineHeight: 17 }}>
+      {t('loans.pendingWillConfirm', locale)}
+    </AppText>
   );
 }
 
@@ -368,12 +482,18 @@ export function LendSheet({
   locale,
   onClose,
   onSaved,
+  initialPick = null,
 }: {
   visible: boolean;
   accounts: AccountBalance[];
   locale: Locale;
   onClose: () => void;
   onSaved: () => void;
+  /**
+   * A payment already chosen for this loan (from the Pending screen's "Add to
+   * loans"). It is shown locked; saving links it — and confirms it if pending.
+   */
+  initialPick?: Transaction | null;
 }) {
   const [name, setName] = useState('');
   const [amount, setAmount] = useState('');
@@ -396,7 +516,7 @@ export function LendSheet({
     setDueDate(null);
     setNote('');
     setPicking(false);
-    setPicked(null);
+    setPicked(initialPick);
     setError(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible]);
@@ -460,23 +580,25 @@ export function LendSheet({
 
       {picked ? (
         <Field label={t('loans.pickPayment', locale)}>
-          <PaymentLine txn={picked} locale={locale} today={today} active onPress={() => setPicked(null)} />
+          <PaymentLine
+            txn={picked}
+            locale={locale}
+            today={today}
+            active
+            onPress={initialPick ? undefined : () => setPicked(null)}
+          />
+          {picked.status === 'pending' ? <PendingNote locale={locale} /> : null}
         </Field>
       ) : picking ? (
-        <Field label={t('loans.pickPayment', locale)}>
-          {candidates.length === 0 ? (
-            <AppText className="text-ink2" style={{ fontSize: 13 }}>
-              {t('loans.pickNone', locale)}
-            </AppText>
-          ) : (
-            <View style={{ gap: 8 }}>
-              {candidates.map((c) => (
-                <PaymentLine key={c.id} txn={c} locale={locale} today={today} active={false} onPress={() => setPicked(c)} />
-              ))}
-            </View>
-          )}
-          <Chip testID="lend-enter-new" label={t('loans.enterNew', locale)} active={false} onPress={() => setPicking(false)} />
-        </Field>
+        <PickList
+          prefix="lend"
+          label={t('loans.pickPayment', locale)}
+          candidates={candidates}
+          locale={locale}
+          today={today}
+          onPick={setPicked}
+          onManual={() => setPicking(false)}
+        />
       ) : (
         <>
           <Field label={t('loans.amount', locale)}>
@@ -531,6 +653,7 @@ export function RepaySheet({
   locale,
   onClose,
   onSaved,
+  initialPick = null,
 }: {
   visible: boolean;
   view: LoanView | null;
@@ -538,6 +661,8 @@ export function RepaySheet({
   locale: Locale;
   onClose: () => void;
   onSaved: () => void;
+  /** An income already chosen (Pending → "Add to loans"); shown locked. */
+  initialPick?: Transaction | null;
 }) {
   const [amount, setAmount] = useState('');
   const [when, setWhen] = useState(() => new Date());
@@ -554,7 +679,7 @@ export function RepaySheet({
     setWhen(new Date());
     setAccountId(defaultAccountId(accounts));
     setPicking(false);
-    setPicked(null);
+    setPicked(initialPick);
     setError(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible]);
@@ -605,23 +730,25 @@ export function RepaySheet({
       ) : null}
       {picked ? (
         <Field label={t('loans.pickIncome', locale)}>
-          <PaymentLine txn={picked} locale={locale} today={today} active onPress={() => setPicked(null)} />
+          <PaymentLine
+            txn={picked}
+            locale={locale}
+            today={today}
+            active
+            onPress={initialPick ? undefined : () => setPicked(null)}
+          />
+          {picked.status === 'pending' ? <PendingNote locale={locale} /> : null}
         </Field>
       ) : picking ? (
-        <Field label={t('loans.pickIncome', locale)}>
-          {candidates.length === 0 ? (
-            <AppText className="text-ink2" style={{ fontSize: 13 }}>
-              {t('loans.pickNone', locale)}
-            </AppText>
-          ) : (
-            <View style={{ gap: 8 }}>
-              {candidates.map((c) => (
-                <PaymentLine key={c.id} txn={c} locale={locale} today={today} active={false} onPress={() => setPicked(c)} />
-              ))}
-            </View>
-          )}
-          <Chip testID="repay-enter-new" label={t('loans.enterNew', locale)} active={false} onPress={() => setPicking(false)} />
-        </Field>
+        <PickList
+          prefix="repay"
+          label={t('loans.pickIncome', locale)}
+          candidates={candidates}
+          locale={locale}
+          today={today}
+          onPick={setPicked}
+          onManual={() => setPicking(false)}
+        />
       ) : (
         <>
           <Field label={t('loans.amount', locale)}>

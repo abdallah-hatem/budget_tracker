@@ -38,9 +38,14 @@ and **never counts as spending or income** (§9, §12).
   most two decimals — more is refused, not rounded), the account it left, the lend date (not in
   the future), an optional due date (not before the lend date) and an optional note.
 - **Ways in:** record new money lent (a confirmed expense from an account), or link a payment
-  already captured (last 60 days, confirmed, not a paired transfer, not already linked, not a
-  "Don't count in totals" category). A linked payment is moved to the hidden "Loan" category and
-  remembers its original category.
+  already captured (last 60 days, confirmed **or pending**, not a paired transfer, not already
+  linked, not a "Don't count in totals" category). A linked payment is moved to the hidden "Loan"
+  category and remembers its original category. **Linking a pending item confirms it** in the
+  same step, exactly as Confirm on the Pending screen does (§6): its original message text is
+  cleared and it leaves the Pending list. A loan never holds a pending item. Pending items can
+  also be sent here straight from the Pending screen ("Add to loans", §6).
+- **Pick lists:** "Enter it manually instead" sits at the top; the 20 most recent payments show
+  first (pending ones tagged "Pending"), and "Show more" reveals 20 more at a time.
 - **Money back:** the same two ways, as income. A repayment can't be more than what is still
   owed, can't be on a closed loan, can't be dated before the lend date or in the future.
 - **Still owed** = lent − paid back − forgiven, in whole piastres. The loan closes at exactly 0.

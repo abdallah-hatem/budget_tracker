@@ -3,6 +3,7 @@ import { Keyboard, Pressable, Text, TextInput, View } from 'react-native';
 import { router, type Href } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Money, PressableScale } from '../../ui';
+import { SheetCloseButton } from '../../ui/SheetCloseButton';
 import { FONT } from '../../lib/font';
 import { t } from '../../lib/i18n';
 import { updateTransaction } from '../transactions/api';
@@ -65,11 +66,12 @@ export function LoanTxnSheet({
       <View style={{ alignItems: 'center' }}>
         <View style={{ width: 36, height: 4, borderRadius: 2, backgroundColor: C.border }} />
       </View>
-      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
         <Text style={{ fontFamily: FONT.jakartaSb, fontSize: 17, color: C.ink, flex: 1 }} numberOfLines={1}>
           {loanTxnLabel(transaction, name, locale)}
         </Text>
         <Money amount={transaction.amount} tone={transaction.type === 'income' ? 'accent' : 'ink'} sign="none" size={18} />
+        <SheetCloseButton testID="loan-txn-close" label={t('loans.close', locale)} onPress={onCancel} />
       </View>
       <PressableScale
         testID="loan-txn-open-loan"

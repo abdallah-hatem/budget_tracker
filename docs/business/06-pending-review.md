@@ -13,6 +13,15 @@ Every SMS item starts as **pending** (§5). Pending items don't count anywhere u
     - **Save** keeps it pending.
     - **Confirm** saves and confirms it.
   - **Reject:** the item is **deleted permanently**.
+  - **Add to loans** (§8 "Lent money"), shown on items a loan pick list could offer (last 60
+    days, not a paired transfer, not a "Don't count in totals" category):
+    - an **expense** opens Lend money with the item already picked, for a new loan;
+    - an **income** first asks which open loan it is money back for (friend's name and what is
+      left), then opens Got money back with the item already picked. With no open loans it says
+      so and offers nothing else.
+    - **Saving confirms the item** in the same step, exactly as Confirm does: it becomes
+      confirmed, its original message text is cleared (§12 rule 13), and it leaves this list and
+      the badge. **Closing** at any step leaves it pending and untouched.
 - **Confirm all:** asks "Confirm all n?". It confirms only the items the user was looking at,
   and only those still pending.
 - **App-icon badge:** always the number of pending items.

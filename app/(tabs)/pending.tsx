@@ -25,6 +25,7 @@ import { Screen, Card, CategoryAvatar, EmptyState, Money, PressableScale, ListSk
 import { TAB_BAR_CLEARANCE } from '../../src/ui/FloatingTabBar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FONT } from '../../src/lib/font';
+import { PendingToLoan, canAddToLoans } from '../../src/features/loans/PendingToLoan';
 import type { Transaction } from '../../src/types';
 
 export default function PendingScreen() {
@@ -35,6 +36,8 @@ export default function PendingScreen() {
 
   const { data, loading, refresh } = usePendingContext();
   const [editing, setEditing] = useState<Transaction | null>(null);
+  // "Add to loans": the pending item being put into a loan (null = closed).
+  const [loanFor, setLoanFor] = useState<Transaction | null>(null);
 
   useFocusEffect(useCallback(() => { void refresh(); }, [refresh]));
 
@@ -383,10 +386,44 @@ export default function PendingScreen() {
                   </Text>
                 </PressableScale>
               </View>
+
+              {/* Add to loans — an expense starts a new loan, an income is
+                  money back on an open loan. Saving there confirms the item. */}
+              {canAddToLoans(item) ? (
+                <PressableScale
+                  testID={`pending-loan-${item.id}`}
+                  accessibilityRole="button"
+                  onPress={() => setLoanFor(item)}
+                  style={{
+                    marginTop: 8,
+                    borderRadius: 12,
+                    minHeight: 40,
+                    paddingVertical: 10,
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  }}
+                >
+                  <Text style={{ fontFamily: FONT.jakartaSb, fontSize: 13, color: '#2BD98E' }}>
+                    {t('loans.addToLoans', locale)}
+                  </Text>
+                </PressableScale>
+              ) : null}
             </Card>
           )}
         />
       )}
+
+      {loanFor ? (
+        <PendingToLoan
+          txn={loanFor}
+          locale={locale}
+          onClose={() => setLoanFor(null)}
+          onSaved={() => {
+            setLoanFor(null);
+            void refresh();
+          }}
+        />
+      ) : null}
 
       {/* ── Edit sheet modal ────────────────────────────────────────── */}
       <Modal

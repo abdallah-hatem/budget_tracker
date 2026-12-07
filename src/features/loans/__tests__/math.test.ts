@@ -142,27 +142,32 @@ describe('validation', () => {
   });
 });
 
-describe('link candidates (decision 6)', () => {
+describe('link candidates (decision 6, widened to pending 2026-12-08)', () => {
   const NC = new Set(['c_inv']);
   const SYS = new Set(['loan_out', 'loan_in']);
   const ex = (day: string, extra: Partial<Transaction> = {}) =>
     row(null, null, 100, day, { type: 'expense', category_slug: 'food', ...extra });
-  it('60 days back, confirmed, not transfer, not linked, not flagged/system; newest first', () => {
+  it('60 days back, confirmed or pending, not transfer, not linked, not flagged/system; newest first', () => {
     const ok1 = ex('2026-10-08'); // exactly 60 days back
     const ok2 = ex('2026-12-07');
+    // 2026-12-08: pending items are offered too (linking confirms them).
+    const okPending = ex('2026-12-01', { status: 'pending' });
     const all = [
       ok1,
       ok2,
+      okPending,
       ex('2026-10-07'), // 61 days
       ex('2026-12-08'), // future
-      ex('2026-12-01', { status: 'pending' }),
+      ex('2026-10-07', { status: 'pending' }), // pending, but 61 days
+      ex('2026-12-01', { status: 'pending', is_internal_transfer: true }),
+      ex('2026-12-01', { status: 'pending', category_slug: 'c_inv' }),
       ex('2026-12-01', { is_internal_transfer: true }),
       ex('2026-12-01', { loan_id: 'X', loan_role: 'lend' }),
       ex('2026-12-01', { category_slug: 'c_inv' }),
       ex('2026-12-01', { category_slug: 'loan_out' }),
       ex('2026-12-01', { type: 'income', category_slug: 'salary' }),
     ];
-    expect(linkCandidates(all, 'expense', TODAY, NC, SYS).map((t) => t.id)).toEqual([ok2.id, ok1.id]);
+    expect(linkCandidates(all, 'expense', TODAY, NC, SYS).map((t) => t.id)).toEqual([ok2.id, okPending.id, ok1.id]);
   });
 });
 
