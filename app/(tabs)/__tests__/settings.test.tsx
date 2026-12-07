@@ -5,8 +5,9 @@ import Settings from '../settings';
 
 // ── Module mocks ──────────────────────────────────────────────────────────────
 
+const mockRouterPush = jest.fn();
 jest.mock('expo-router', () => ({
-  useRouter: () => ({ push: jest.fn(), back: jest.fn(), replace: jest.fn() }),
+  useRouter: () => ({ push: mockRouterPush, back: jest.fn(), replace: jest.fn() }),
 }));
 
 jest.mock('../../../src/features/auth/SessionProvider', () => ({
@@ -127,6 +128,16 @@ describe('Settings screen — existing settings', () => {
   it('renders delete-account button', async () => {
     render(<Settings />);
     expect(screen.getByTestId('delete-account')).toBeTruthy();
+  });
+});
+
+describe('Settings screen — Lent money', () => {
+  it('scenario 53 — the "Lent money" row opens the Loans screen', async () => {
+    render(<Settings />);
+    await waitFor(() => expect(screen.getByTestId('settings-loans')).toBeTruthy());
+    expect(screen.getByText('Lent money')).toBeTruthy();
+    fireEvent.press(screen.getByTestId('settings-loans'));
+    expect(mockRouterPush).toHaveBeenCalledWith('/loans');
   });
 });
 

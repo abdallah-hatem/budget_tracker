@@ -44,8 +44,9 @@ async function ensureLoaded(id: string): Promise<void> {
   tried.add(id);
   loading = (async () => {
     try {
-      // Imported lazily so rows without a loan never touch the client.
-      const { listLoans } = await import('./api');
+      // Required lazily so rows without a loan never load the client.
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const { listLoans } = require('./api') as typeof import('./api');
       setLoanNames(await listLoans());
     } catch {
       /* the row falls back to "Loan" */

@@ -20,10 +20,29 @@ import {
   forgiveAmountCents,
   fromCents,
   revertCategory,
+  validateDueDate,
+  validateLendDates,
+  validateName,
   validateRepayment,
   toCents,
   type LoanError,
 } from './math';
+
+/** > 0 and whole piastres (at most two decimals, never rounded — decision 19). */
+function checkAmount(amount: number): void {
+  if (!Number.isFinite(amount) || amount <= 0) throw new LoanRuleError('amountNotPositive');
+  if (Math.abs(amount * 100 - Math.round(amount * 100)) > 1e-6) {
+    throw new LoanRuleError('amountTooManyDecimals');
+  }
+}
+
+/** Trimmed 1–40 name, or a refusal. */
+function cleanDetails(d: LoanDetails): LoanDetails {
+  const n = validateName(d.name);
+  if ('error' in n) throw new LoanRuleError(n.error);
+  const note = d.note?.trim() ? d.note.trim() : null;
+  return { name: n.name, dueDate: d.dueDate, note };
+}
 
 /** A refused write, carrying the rule that refused it. */
 export class LoanRuleError extends Error {
@@ -119,9 +138,13 @@ async function dropLoanQuietly(id: string): Promise<void> {
 
 /** New money out: a confirmed expense from `accountId`, linked to a new loan. */
 export async function lendMoney(
-  d: LoanDetails & { amount: number; occurredAt: string; accountId: string | null },
+  d: LoanDetails & { amount: number; occurredAt: string; accountId: string | null; today?: Date },
 ): Promise<Loan> {
-  const loan = await insertLoan(d);
+  const details = cleanDetails(d);
+  checkAmount(d.amount);
+  const rule = validateLendDates(new Date(d.occurredAt), d.dueDate, d.today ?? new Date());
+  if (rule) throw new LoanRuleError(rule);
+  const loan = await insertLoan(details);
   const { error } = await supabase.from('transactions').insert({
     type: 'expense',
     amount: d.amount,
@@ -150,10 +173,15 @@ export async function lendMoney(
  * in `loan_original_category` so unlinking puts it back. Only a payment the
  * pick list may offer can be linked.
  */
-async function linkPayment(txn: Transaction, loanId: string, role: LoanRole): Promise<void> {
+async function linkPayment(
+  txn: Transaction,
+  loanId: string,
+  role: LoanRole,
+  today: Date = new Date(),
+): Promise<void> {
   const type = role === 'lend' ? 'expense' : 'income';
   if (txn.type !== type) throw new LoanRuleError('linkWrongType');
-  if (!canLink(txn, type, new Date(), excludedFromTotalsSlugs(), SYSTEM_SLUGS)) {
+  if (!canLink(txn, type, today, excludedFromTotalsSlugs(), SYSTEM_SLUGS)) {
     throw new LoanRuleError('linkNotAllowed');
   }
   const { data, error } = await supabase
@@ -174,10 +202,15 @@ async function linkPayment(txn: Transaction, loanId: string, role: LoanRole): Pr
 }
 
 /** Lend by picking a payment already in the app. */
-export async function lendFromPayment(d: LoanDetails & { txn: Transaction }): Promise<Loan> {
-  const loan = await insertLoan(d);
+export async function lendFromPayment(
+  d: LoanDetails & { txn: Transaction; today?: Date },
+): Promise<Loan> {
+  const details = cleanDetails(d);
+  const rule = validateLendDates(new Date(d.txn.occurred_at), d.dueDate, d.today ?? new Date());
+  if (rule) throw new LoanRuleError(rule);
+  const loan = await insertLoan(details);
   try {
-    await linkPayment(d.txn, loan.id, 'lend');
+    await linkPayment(d.txn, loan.id, 'lend', d.today);
   } catch (e) {
     await dropLoanQuietly(loan.id);
     throw e;
@@ -194,6 +227,7 @@ export async function recordRepayment(args: {
   today?: Date;
 }): Promise<void> {
   const today = args.today ?? new Date();
+  checkAmount(args.amount);
   const view = await freshLoanView(args.loanId, today);
   const rule = validateRepayment(view, toCents(args.amount), new Date(args.occurredAt), today);
   if (rule) throw new LoanRuleError(rule);
@@ -225,7 +259,7 @@ export async function repayFromPayment(args: {
   const view = await freshLoanView(args.loanId, today);
   const rule = validateRepayment(view, toCents(args.txn.amount), new Date(args.txn.occurred_at), today);
   if (rule) throw new LoanRuleError(rule);
-  await linkPayment(args.txn, args.loanId, 'repay');
+  await linkPayment(args.txn, args.loanId, 'repay', today);
 }
 
 /**
@@ -243,6 +277,12 @@ export async function forgiveLoan(args: {
   today?: Date;
 }): Promise<number> {
   const today = args.today ?? new Date();
+  // Forgiven money is real spending: only an ordinary expense category
+  // (never a "Don't count in totals" or a loan category — decision 10).
+  const cat = categoryBySlug(args.categorySlug);
+  if (!cat || cat.kind !== 'expense' || cat.exclude_from_totals === true || SYSTEM_SLUGS.has(cat.slug)) {
+    throw new LoanRuleError('linkWrongType');
+  }
   const view = await freshLoanView(args.loanId, today);
   const owedC = forgiveAmountCents(view);
   if (owedC === null) throw new LoanRuleError('closed');
@@ -271,9 +311,13 @@ export async function forgiveLoan(args: {
 
 /** Edit name, due date (null clears it) and note. Money is never edited here. */
 export async function updateLoan(id: string, d: LoanDetails): Promise<void> {
+  const details = cleanDetails(d);
+  const view = await freshLoanView(id);
+  const rule = validateDueDate(details.dueDate, view.lentDay);
+  if (rule) throw new LoanRuleError(rule);
   const { error } = await supabase
     .from('loans')
-    .update({ name: d.name, due_date: d.dueDate, note: d.note })
+    .update({ name: details.name, due_date: details.dueDate, note: details.note })
     .eq('id', id);
   if (error) throw new Error(error.message);
 }

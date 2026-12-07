@@ -28,6 +28,38 @@ An account is a wallet, a bank account or a card the user keeps money in.
   - Its transactions are kept, still count in totals, and become unassigned.
 - **Moving a transaction:** the edit sheet can move it to another account (§4).
 
+## Lent money
+
+Money the user lends a friend is still the user's money. It is tracked on its own screen
+(Settings → Lent money, or Home's "Owed to you" row, which shows only while something is owed)
+and **never counts as spending or income** (§9, §12).
+
+- **A loan has:** a friend's name (trimmed, 1–40 characters), the amount lent (more than 0, at
+  most two decimals — more is refused, not rounded), the account it left, the lend date (not in
+  the future), an optional due date (not before the lend date) and an optional note.
+- **Ways in:** record new money lent (a confirmed expense from an account), or link a payment
+  already captured (last 60 days, confirmed, not a paired transfer, not already linked, not a
+  "Don't count in totals" category). A linked payment is moved to the hidden "Loan" category and
+  remembers its original category.
+- **Money back:** the same two ways, as income. A repayment can't be more than what is still
+  owed, can't be on a closed loan, can't be dated before the lend date or in the future.
+- **Still owed** = lent − paid back − forgiven, in whole piastres. The loan closes at exactly 0.
+- **Balances:** lending takes money out of the account and repayments put it back, exactly like
+  any transaction. Net worth therefore drops by what is lent; the Lent money screen shows what is owed.
+- **Forgiving** the rest turns the unpaid amount into spending in a category the user picks
+  (Other expense by default; a "Don't count in totals" category can't be picked). It is dated
+  the day it is forgiven and does **not** change any account balance: it is stored as the
+  expense plus a hidden, never-counted offset of the same amount on the same account.
+- **Tags:** "Due <date>" (amber from 7 days before), "Due today", "Overdue · N days", "No due
+  date", "Paid back", "Forgiven". Open loans sort by due date (no due date last); closed loans by
+  the day they closed, newest first. The "Paid back" figure is all-time.
+- **In Transactions** loan rows read "Loan to <name>", "Paid back by <name>", "Forgiven —
+  <name>". They are read-only there except the note; amounts, dates and deletion are changed on
+  the loan.
+- **Deleting a loan** deletes the transactions it created (including any forgiveness spending)
+  and returns linked payments to their original category (or Other if that category is gone).
+  A single repayment can be removed on the loan screen.
+
 ## Gold
 
 - **What a holding is:** a karat (24, 21 or 18; 21 is the default), a weight in grams (more than

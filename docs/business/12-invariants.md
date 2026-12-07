@@ -34,3 +34,8 @@ first.
 16. **The forced-update check never locks a user out because it failed.**
 17. **Everything the user sees exists in English and Arabic**, and layouts mirror in Arabic. Known gaps are listed as Questions in the
     adopt spec.
+18. **Loan money is never spending or income.** A transaction linked to a loan (lent, paid back,
+    or the forgiveness offset) is left out of every total, budget, alert and insight, whatever
+    its category and whatever the "Include not-counted" switch says. Only a forgiven remainder
+    counts, as spending. The database refuses a loan whose repayments and forgiveness exceed
+    what was lent.
