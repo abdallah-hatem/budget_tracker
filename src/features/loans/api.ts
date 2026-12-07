@@ -60,6 +60,12 @@ const SERVER_CODES: Record<string, LoanError> = {
   loan_internal_transfer: 'linkNotAllowed',
   loan_wrong_type: 'linkWrongType',
   loan_second_lend: 'linkNotAllowed',
+  loan_link_not_allowed: 'linkNotAllowed',
+  loan_row_locked: 'linkNotAllowed',
+  loan_bad_offset: 'linkNotAllowed',
+  loan_forgiven: 'closed',
+  loan_future_date: 'futureDate',
+  loan_before_lend: 'beforeLend',
 };
 
 /** Map a database error to the rule it broke (falls back to a plain Error). */
@@ -118,22 +124,31 @@ export interface LoanDetails {
   note: string | null;
 }
 
-async function insertLoan(d: LoanDetails): Promise<Loan> {
-  const { data, error } = await supabase
-    .from('loans')
-    .insert({ name: d.name, due_date: d.dueDate, note: d.note })
-    .select()
-    .single();
-  if (error) throw new Error(error.message);
-  return data as Loan;
-}
-
-async function dropLoanQuietly(id: string): Promise<void> {
-  try {
-    await supabase.from('loans').delete().eq('id', id);
-  } catch {
-    /* best effort — an empty loan is harmless and can be deleted by hand */
-  }
+/**
+ * The loan and its money out in one database transaction (create_loan, 0027):
+ * a new expense, or the existing payment `txnId` linked to it. A failure
+ * leaves nothing behind.
+ */
+async function createLoan(
+  d: LoanDetails,
+  money: { amount: number; occurredAt: string; accountId: string | null } | { txnId: string },
+): Promise<Loan> {
+  const args =
+    'txnId' in money
+      ? { p_name: d.name, p_due_date: d.dueDate, p_note: d.note, p_txn_id: money.txnId }
+      : {
+          p_name: d.name,
+          p_due_date: d.dueDate,
+          p_note: d.note,
+          p_amount: money.amount,
+          p_occurred_at: money.occurredAt,
+          p_account_id: money.accountId,
+        };
+  const { data, error } = await supabase.rpc('create_loan', args);
+  if (error) throw toLoanError(error.message);
+  const loan = (Array.isArray(data) ? data[0] : data) as Loan | null;
+  if (!loan) throw new Error('create_loan returned no loan');
+  return loan;
 }
 
 /** New money out: a confirmed expense from `accountId`, linked to a new loan. */
@@ -144,27 +159,7 @@ export async function lendMoney(
   checkAmount(d.amount);
   const rule = validateLendDates(new Date(d.occurredAt), d.dueDate, d.today ?? new Date());
   if (rule) throw new LoanRuleError(rule);
-  const loan = await insertLoan(details);
-  const { error } = await supabase.from('transactions').insert({
-    type: 'expense',
-    amount: d.amount,
-    currency: 'EGP',
-    category_slug: LOAN_OUT_SLUG,
-    note: null,
-    raw_text: null,
-    source: 'text',
-    status: 'confirmed',
-    confidence: null,
-    occurred_at: d.occurredAt,
-    ...(d.accountId ? { account_id: d.accountId } : {}),
-    loan_id: loan.id,
-    loan_role: 'lend',
-  });
-  if (error) {
-    await dropLoanQuietly(loan.id);
-    throw toLoanError(error.message);
-  }
-  return loan;
+  return createLoan(details, { amount: d.amount, occurredAt: d.occurredAt, accountId: d.accountId });
 }
 
 /**
@@ -208,14 +203,11 @@ export async function lendFromPayment(
   const details = cleanDetails(d);
   const rule = validateLendDates(new Date(d.txn.occurred_at), d.dueDate, d.today ?? new Date());
   if (rule) throw new LoanRuleError(rule);
-  const loan = await insertLoan(details);
-  try {
-    await linkPayment(d.txn, loan.id, 'lend', d.today);
-  } catch (e) {
-    await dropLoanQuietly(loan.id);
-    throw e;
+  if (d.txn.type !== 'expense') throw new LoanRuleError('linkWrongType');
+  if (!canLink(d.txn, 'expense', d.today ?? new Date(), excludedFromTotalsSlugs(), SYSTEM_SLUGS)) {
+    throw new LoanRuleError('linkNotAllowed');
   }
-  return loan;
+  return createLoan(details, { txnId: d.txn.id });
 }
 
 /** Money back: a confirmed income into `accountId`, at most what is owed. */
@@ -338,7 +330,12 @@ export async function deleteLoan(id: string): Promise<void> {
  * created here is deleted.
  */
 export async function removeRepayment(txn: Transaction): Promise<void> {
-  if (txn.loan_role !== 'repay') throw new LoanRuleError('linkNotAllowed');
+  if (txn.loan_role !== 'repay' || !txn.loan_id) throw new LoanRuleError('linkNotAllowed');
+  // A forgiven loan's repayments are fixed: removing one would reopen the
+  // loan with an amount owed that can't be forgiven again (the database
+  // refuses it too — loan_forgiven).
+  const view = await freshLoanView(txn.loan_id);
+  if (view.forgiveness) throw new LoanRuleError('closed');
   if (txn.loan_linked) {
     const { error } = await supabase
       .from('transactions')
@@ -350,11 +347,11 @@ export async function removeRepayment(txn: Transaction): Promise<void> {
         loan_original_category: null,
       })
       .eq('id', txn.id);
-    if (error) throw new Error(error.message);
+    if (error) throw toLoanError(error.message);
     return;
   }
   const { error } = await supabase.from('transactions').delete().eq('id', txn.id);
-  if (error) throw new Error(error.message);
+  if (error) throw toLoanError(error.message);
 }
 
 /** Raw rows for the pick lists (filtered by linkCandidates in the UI). */

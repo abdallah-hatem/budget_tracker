@@ -275,6 +275,44 @@ export interface IngestDeps {
 // Response helper
 // ---------------------------------------------------------------------------
 
+/**
+ * The opposite-side SMS row an InstaPay transfer pairs with. A row already
+ * linked to a loan (Lent money) is never a candidate: it is loan money, and
+ * the 0027 guard would refuse marking it an internal transfer anyway.
+ */
+export async function findMatchingTransfer(
+  // deno-lint-ignore no-explicit-any
+  sb: { from: (table: string) => any },
+  candidate: InternalTransferCandidate,
+): Promise<{ id: string } | null> {
+  const opposite = candidate.type === "income" ? "expense" : "income";
+  const targetMs = new Date(candidate.occurredAt).getTime();
+  if (!Number.isFinite(targetMs)) return null;
+  let query = sb
+    .from("transactions")
+    .select("id, occurred_at, transfer_reference")
+    .eq("user_id", candidate.userId)
+    .eq("source", "sms")
+    .eq("type", opposite)
+    .eq("amount", candidate.amount)
+    .eq("is_internal_transfer", false)
+    .is("loan_id", null)
+    .gte(
+      "occurred_at",
+      new Date(targetMs - INTERNAL_TRANSFER_PAIR_WINDOW_MS).toISOString(),
+    )
+    .lte(
+      "occurred_at",
+      new Date(targetMs + INTERNAL_TRANSFER_PAIR_WINDOW_MS).toISOString(),
+    )
+    .order("created_at", { ascending: false })
+    .limit(20);
+  if (candidate.transactionId) query = query.neq("id", candidate.transactionId);
+  const { data, error } = await query;
+  if (error || !data) return null;
+  return chooseInternalTransferMatch(candidate, data as InternalTransferRow[]);
+}
+
 function json(body: unknown, status: number): Response {
   return new Response(JSON.stringify(body), {
     status,
@@ -657,33 +695,7 @@ if (import.meta.main) {
       return { id: rows[0].id, duplicate: false };
     },
 
-    async findMatchingTransfer(candidate) {
-      const opposite = candidate.type === "income" ? "expense" : "income";
-      const targetMs = new Date(candidate.occurredAt).getTime();
-      if (!Number.isFinite(targetMs)) return null;
-      let query = sb
-        .from("transactions")
-        .select("id, occurred_at, transfer_reference")
-        .eq("user_id", candidate.userId)
-        .eq("source", "sms")
-        .eq("type", opposite)
-        .eq("amount", candidate.amount)
-        .eq("is_internal_transfer", false)
-        .gte(
-          "occurred_at",
-          new Date(targetMs - INTERNAL_TRANSFER_PAIR_WINDOW_MS).toISOString(),
-        )
-        .lte(
-          "occurred_at",
-          new Date(targetMs + INTERNAL_TRANSFER_PAIR_WINDOW_MS).toISOString(),
-        )
-        .order("created_at", { ascending: false })
-        .limit(20);
-      if (candidate.transactionId) query = query.neq("id", candidate.transactionId);
-      const { data, error } = await query;
-      if (error || !data) return null;
-      return chooseInternalTransferMatch(candidate, data as InternalTransferRow[]);
-    },
+    findMatchingTransfer: (candidate) => findMatchingTransfer(sb, candidate),
 
     async markInternalTransfer(ids) {
       const { error } = await sb

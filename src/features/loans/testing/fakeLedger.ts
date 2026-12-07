@@ -7,8 +7,9 @@
  *   - RLS: every read/write is limited to the "signed-in" user's rows;
  *   - the default-account trigger (0004): an insert without account_id lands in
  *     the user's default account;
- *   - the loan guard trigger and delete_loan() from migration 0027 (keep in step
- *     with supabase/migrations/0027_loans.sql);
+ *   - the loan guard + delete-guard triggers, create_loan() and delete_loan()
+ *     from migration 0027 (keep in step with supabase/migrations/0027_loans.sql);
+ *     the server clock is `now` (setNow), real time by default;
  *   - the account_balances view formula (0024): opening + confirmed income −
  *     confirmed expenses, paired transfers left out.
  *
@@ -21,9 +22,11 @@ type Filter = (r: Row) => boolean;
 
 export interface FakeLedger {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  client: { from: (table: string) => any; rpc: (fn: string, args: Row) => Promise<{ data: null; error: { message: string } | null }> };
+  client: { from: (table: string) => any; rpc: (fn: string, args: Row) => Promise<{ data: unknown; error: { message: string } | null }> };
   tables: { transactions: Transaction[]; loans: Loan[]; accounts: Account[]; categories: Category[] };
   setUser: (id: string) => void;
+  /** Set the database's clock (now()) for the date checks. */
+  setNow: (d: Date) => void;
   user: () => string;
   /** account_balances view, for the signed-in user. */
   balances: () => Record<string, number>;
@@ -45,6 +48,10 @@ export function createFakeLedger(seed: {
   categories?: Category[];
 } = {}): FakeLedger {
   let currentUser = seed.user ?? 'u1';
+  let clock: () => Date = () => new Date();
+  /** app.deleting_loan — on only while delete_loan runs. */
+  let deletingLoan = false;
+  const DAY_MS = 86_400_000;
   const tables = {
     transactions: [] as Transaction[],
     loans: [] as Loan[],
@@ -53,7 +60,14 @@ export function createFakeLedger(seed: {
   };
 
   // ── 0027 loan guard, mirrored ────────────────────────────────────────────
+  const isForgiven = (loanId: string) =>
+    tables.transactions.some((t) => t.loan_id === loanId && t.loan_role === 'forgive' && t.status === 'confirmed');
+
   function guard(next: Transaction, prev: Transaction | null): void {
+    if (prev && prev.loan_id != null && next.loan_id == null && !deletingLoan) {
+      if (prev.loan_role !== 'repay') throw new GuardError('loan_row_locked');
+      if (isForgiven(prev.loan_id)) throw new GuardError('loan_forgiven');
+    }
     if (next.loan_id == null) return;
     if (prev && prev.loan_id != null && prev.loan_id !== next.loan_id) throw new GuardError('loan_already_linked');
     if (next.status !== 'confirmed') throw new GuardError('loan_pending');
@@ -63,6 +77,7 @@ export function createFakeLedger(seed: {
         ((role === 'repay' || role === 'forgive_offset') && next.type !== 'income')) {
       throw new GuardError('loan_wrong_type');
     }
+    if (Date.parse(next.occurred_at) > clock().getTime() + DAY_MS) throw new GuardError('loan_future_date');
     const loan = tables.loans.find((l) => l.id === next.loan_id && l.user_id === next.user_id);
     if (!loan) throw new GuardError('foreign key violation transactions_loan_fk');
     const others = tables.transactions.filter(
@@ -73,18 +88,29 @@ export function createFakeLedger(seed: {
     let forgiven = 0;
     let lends = 0;
     let forgives = 0;
+    let offsets = 0;
+    let lendAt: number | null = null;
+    let forgiveRow: Transaction | null = null;
     for (const t of others) {
-      if (t.loan_role === 'lend') { lent += cents(t.amount); lends++; }
+      if (t.loan_role === 'lend') { lent += cents(t.amount); lends++; lendAt = Date.parse(t.occurred_at); }
       if (t.loan_role === 'repay') back += cents(t.amount);
-      if (t.loan_role === 'forgive') { forgiven += cents(t.amount); forgives++; }
+      if (t.loan_role === 'forgive') { forgiven += cents(t.amount); forgives++; forgiveRow = t; }
+      if (t.loan_role === 'forgive_offset') offsets++;
     }
     if (role === 'lend') {
       if (lends > 0) throw new GuardError('loan_second_lend');
       lent += cents(next.amount);
-    } else if (role === 'repay') back += cents(next.amount);
-    else if (role === 'forgive') {
+    } else if (role === 'repay') {
+      if (lendAt !== null && Date.parse(next.occurred_at) <= lendAt - DAY_MS) throw new GuardError('loan_before_lend');
+      back += cents(next.amount);
+    } else if (role === 'forgive') {
       if (forgives > 0) throw new GuardError('loan_already_forgiven');
       forgiven += cents(next.amount);
+    } else if (role === 'forgive_offset') {
+      if (forgives !== 1 || offsets > 0 || !forgiveRow ||
+          cents(forgiveRow.amount) !== cents(next.amount) || (forgiveRow.account_id ?? null) !== (next.account_id ?? null)) {
+        throw new GuardError('loan_bad_offset');
+      }
     }
     if ((role === 'repay' || role === 'forgive') && lent === 0) throw new GuardError('loan_overpaid');
     if (lent - back - forgiven < 0) throw new GuardError('loan_overpaid');
@@ -242,6 +268,14 @@ export function createFakeLedger(seed: {
             }
           }
         }
+        if (this.table === 'transactions') {
+          // 0027 delete guard.
+          for (const r of matched as unknown as Transaction[]) {
+            if (r.loan_id == null || deletingLoan) continue;
+            if (r.loan_role !== 'repay') throw new GuardError('loan_row_locked');
+            if (isForgiven(r.loan_id)) throw new GuardError('loan_forgiven');
+          }
+        }
         for (const r of matched) all.splice(all.indexOf(r), 1);
         return matched;
       }
@@ -263,7 +297,43 @@ export function createFakeLedger(seed: {
     }
   }
 
+  /** create_loan(): the loan + its lend row, all or nothing. */
+  function createLoan(args: Row): { data: unknown; error: { message: string } | null } {
+    const snapLoans = [...tables.loans];
+    const snapTx = tables.transactions.map((t) => ({ ...t }));
+    try {
+      const loan = normaliseInsert('loans', { name: args.p_name, due_date: args.p_due_date ?? null, note: args.p_note ?? null }) as unknown as Loan;
+      tables.loans.push(loan);
+      if (args.p_txn_id == null) {
+        if (args.p_amount == null || args.p_occurred_at == null) throw new GuardError('loan_missing_amount');
+        const r = normaliseInsert('transactions', {
+          type: 'expense', amount: args.p_amount, currency: 'EGP', category_slug: 'loan_out', source: 'text',
+          status: 'confirmed', occurred_at: args.p_occurred_at, account_id: args.p_account_id ?? null,
+          loan_id: loan.id, loan_role: 'lend',
+        }) as unknown as Transaction;
+        guard(r, null);
+        tables.transactions.push(r);
+      } else {
+        const t = tables.transactions.find(
+          (x) => x.id === args.p_txn_id && x.user_id === currentUser && x.type === 'expense' && x.status === 'confirmed' && x.loan_id == null,
+        );
+        if (!t) throw new GuardError('loan_link_not_allowed');
+        const prev = { ...t };
+        Object.assign(t, {
+          loan_original_category: t.category_slug, category_slug: 'loan_out', loan_id: loan.id, loan_role: 'lend', loan_linked: true,
+        });
+        guard(t, prev);
+      }
+      return { data: { ...loan }, error: null };
+    } catch (e) {
+      tables.loans = snapLoans;
+      tables.transactions = snapTx;
+      return { data: null, error: { message: e instanceof Error ? e.message : String(e) } };
+    }
+  }
+
   async function rpc(fn: string, args: Row) {
+    if (fn === 'create_loan') return createLoan(args);
     if (fn !== 'delete_loan') return { data: null, error: { message: `fake: no rpc ${fn}` } };
     const id = args.p_loan_id;
     const mine = tables.transactions.filter((t) => t.loan_id === id && t.user_id === currentUser);
@@ -302,6 +372,9 @@ export function createFakeLedger(seed: {
     },
     setUser: (id: string) => {
       currentUser = id;
+    },
+    setNow: (d: Date) => {
+      clock = () => d;
     },
     user: () => currentUser,
     balances,

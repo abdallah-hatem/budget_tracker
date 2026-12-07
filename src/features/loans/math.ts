@@ -48,6 +48,12 @@ export interface LoanView {
   /** Local day "YYYY-MM-DD" the money was lent. */
   lentDay: string;
   tag: LoanTag;
+  /**
+   * No money-out row: a loan left half-created (or its lend row removed
+   * outside the app). It owes nothing we can trust, so it is hidden from the
+   * lists and the summary instead of being shown as "Paid back".
+   */
+  broken: boolean;
 }
 
 /** Whole calendar days from day key `a` to day key `b` (b − a), DST-safe. */
@@ -114,6 +120,7 @@ export function computeLoan(loan: Loan, txns: Transaction[], today: Date): LoanV
     closedDay,
     lentDay: localDayKey(lend?.occurred_at ?? loan.created_at),
     tag: loanTag({ open, forgivenC, dueDate: loan.due_date }, today),
+    broken: lend === null,
   };
 }
 
@@ -151,8 +158,8 @@ export interface LoanGroups {
 
 export function groupLoans(views: LoanView[]): LoanGroups {
   return {
-    open: views.filter((v) => v.open).sort(compareOpen),
-    closed: views.filter((v) => !v.open).sort(compareClosed),
+    open: views.filter((v) => !v.broken && v.open).sort(compareOpen),
+    closed: views.filter((v) => !v.broken && !v.open).sort(compareClosed),
   };
 }
 
@@ -171,8 +178,11 @@ export function summarizeLoans(views: LoanView[]): LoansSummary {
   let backC = 0;
   let openCount = 0;
   let overdueCount = 0;
+  let closedCount = 0;
   for (const v of views) {
+    if (v.broken) continue;
     backC += v.backC;
+    if (!v.open) closedCount += 1;
     if (v.open) {
       owedC += v.owedC;
       openCount += 1;
@@ -183,7 +193,7 @@ export function summarizeLoans(views: LoanView[]): LoansSummary {
     owed: fromCents(owedC),
     paidBack: fromCents(backC),
     openCount,
-    closedCount: views.length - openCount,
+    closedCount,
     overdueCount,
   };
 }

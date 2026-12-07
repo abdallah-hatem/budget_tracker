@@ -3,7 +3,7 @@
  * or picked income), Edit, Forgive. All money rules live in math.ts / api.ts;
  * these only collect input and show the refusal in plain words.
  */
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   Keyboard,
@@ -340,6 +340,24 @@ function defaultAccountId(accounts: AccountBalance[]): string | null {
   return accounts.find((a) => a.is_default)?.id ?? accounts[0]?.id ?? null;
 }
 
+/**
+ * A synchronous in-flight latch: `busy` state only updates on the next render,
+ * so two taps in the same frame could both pass `if (busy)`. The ref flips at
+ * once, so the second tap is dropped.
+ */
+export function useSubmitOnce() {
+  const inFlight = useRef(false);
+  return async function once(fn: () => Promise<void>): Promise<void> {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    try {
+      await fn();
+    } finally {
+      inFlight.current = false;
+    }
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Lend
 // ---------------------------------------------------------------------------
@@ -386,7 +404,9 @@ export function LendSheet({
     if (visible && accountId === null) setAccountId(defaultAccountId(accounts));
   }, [accounts, visible, accountId]);
 
-  async function save() {
+  const once = useSubmitOnce();
+  const save = () => once(saveNow);
+  async function saveNow() {
     if (busy) return;
     const n = validateName(name);
     if ('error' in n) return setError(errorText(n.error, locale));
@@ -539,7 +559,9 @@ export function RepaySheet({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible]);
 
-  async function save() {
+  const once = useSubmitOnce();
+  const save = () => once(saveNow);
+  async function saveNow() {
     if (busy || !view) return;
     const today = new Date();
     setError(null);
@@ -734,6 +756,7 @@ export function ForgiveSheet({
   const cats = useForgiveCategories();
   const [slug, setSlug] = useState('other_expense');
   const [busy, setBusy] = useState(false);
+  const once = useSubmitOnce();
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -754,13 +777,18 @@ export function ForgiveSheet({
         {
           text: t('loans.forgiveConfirm', locale),
           style: 'destructive',
-          onPress: () => {
-            setBusy(true);
-            forgiveLoan({ loanId: view.loan.id, categorySlug: slug })
-              .then(() => onSaved())
-              .catch((e) => setError(messageFor(e, locale)))
-              .finally(() => setBusy(false));
-          },
+          onPress: () =>
+            once(async () => {
+              setBusy(true);
+              try {
+                await forgiveLoan({ loanId: view.loan.id, categorySlug: slug });
+                onSaved();
+              } catch (e) {
+                setError(messageFor(e, locale));
+              } finally {
+                setBusy(false);
+              }
+            }),
         },
       ],
     );

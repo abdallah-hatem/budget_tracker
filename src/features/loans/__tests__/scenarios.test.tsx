@@ -52,7 +52,7 @@ import {
   LoanRuleError,
 } from '../api';
 import { computeLoan, linkCandidates, loanTag, parseAmountCents, toCents, type LoanView } from '../math';
-import { metaLine, tagLabel, tagTone, loanTxnLabel } from '../labels';
+import { errorText, metaLine, tagLabel, tagTone, loanTxnLabel } from '../labels';
 import { makeWorld, at, dayDate, DEC, NOV, JAN, type World } from '../testing/world';
 import { computeProgress } from '../../budgets/progress';
 import { computeStats } from '../../stats/statsCompute';
@@ -64,7 +64,7 @@ import { withoutLoanMoney } from '../../../../supabase/functions/_shared/loanMon
 import { monthlyCycle } from '../../budgets/cycles';
 import { currentMonthKey } from '../../dashboard/monthRange';
 import { OwedToYouRowView } from '../OwedToYouRow';
-import { ForgiveSheet, LendSheet } from '../LoanSheets';
+import { ForgiveSheet, LendSheet, RepaySheet } from '../LoanSheets';
 import { EditTransactionSheet } from '../../transactions/EditTransactionSheet';
 import { toggleAmountsHidden, getAmountsHidden } from '../../privacy/amountVisibility';
 import { clearLoanNames } from '../loanNames';
@@ -1118,4 +1118,173 @@ it('isLoanMoney: lend/repay/offset are loan money, forgiveness is spending', () 
   expect(computeLoan).toBeDefined();
   expect(removeRepayment).toBeDefined();
   expect(LoanRuleError).toBeDefined();
+});
+
+// ===========================================================================
+// K. Review fixes (cold review, 2026-12-08) — each proves a hole is closed.
+// ===========================================================================
+describe('K. Review fixes', () => {
+  const tx = () => w.ledger.client.from('transactions');
+  const accounts = () =>
+    w.ledger.tables.accounts.filter((a) => a.user_id === 'u1').map((a) => ({ ...a, balance: a.opening_balance }));
+
+  async function forgivenWithRepayment() {
+    const l = await lend('Omar', 3000, '2026-12-01');
+    await repay(l.id, 1000, '2026-12-03');
+    await forgive(l.id, '2026-12-05');
+    const rep = loanRows().find((t) => t.loan_role === 'repay')!;
+    return { id: l.id, rep };
+  }
+
+  it('review 1 — a repayment of a forgiven loan cannot be removed (api, database, screen)', async () => {
+    const { id, rep } = await forgivenWithRepayment();
+    await refused(removeRepayment(rep), 'closed');
+    // A raw delete that skips the app is refused by the delete guard.
+    const del = await tx().delete().eq('id', rep.id);
+    expect(del.error?.message).toContain('loan_forgiven');
+    expect(view(id)).toMatchObject({ open: false, owedC: 0 });
+    // The loan screen offers no remove (x) on a forgiven loan.
+    mockParams = { id };
+    const r = render(<LoanScreen />);
+    await waitFor(() => expect(r.getByTestId('loan-action-delete')).toBeTruthy());
+    expect(r.queryByTestId(`loan-remove-${rep.id}`)).toBeNull();
+  });
+
+  it('review 1 — a LINKED repayment of a forgiven loan cannot be unlinked by a raw update', async () => {
+    const l = await lend('Omar', 3000, '2026-12-01');
+    const income = w.add('income', 1000, 'transfer_in', '2026-12-04', 'CIB');
+    await repayFromPayment({ loanId: l.id, txn: income, today: now() });
+    await forgive(l.id, '2026-12-05');
+    const linked = w.rows().find((t) => t.id === income.id)!;
+    await refused(removeRepayment(linked), 'closed');
+    const up = await tx().update({ loan_id: null, loan_role: null, loan_linked: false }).eq('id', income.id);
+    expect(up.error?.message).toContain('loan_forgiven');
+    expect(view(l.id).open).toBe(false);
+  });
+
+  it('review 1 — on an OPEN loan a single repayment can still be removed', async () => {
+    const l = await lend('Omar', 3000, '2026-12-01');
+    await repay(l.id, 1000, '2026-12-03');
+    const rep = loanRows().find((t) => t.loan_role === 'repay')!;
+    mockParams = { id: l.id };
+    const r = render(<LoanScreen />);
+    await waitFor(() => expect(r.getByTestId(`loan-remove-${rep.id}`)).toBeTruthy());
+    await removeRepayment(rep);
+    expect(view(l.id).owedC).toBe(300000);
+  });
+
+  it('review 2 — the money out, the forgiveness and its offset can only go with the whole loan', async () => {
+    const { id } = await forgivenWithRepayment();
+    for (const role of ['lend', 'forgive', 'forgive_offset'] as const) {
+      const row = loanRows().find((t) => t.loan_role === role)!;
+      const del = await tx().delete().eq('id', row.id);
+      expect(del.error?.message).toContain('loan_row_locked');
+    }
+    const lendRow = loanRows().find((t) => t.loan_role === 'lend')!;
+    const unlink = await tx().update({ loan_id: null, loan_role: null }).eq('id', lendRow.id);
+    expect(unlink.error?.message).toContain('loan_row_locked');
+    expect(loanRows()).toHaveLength(4);
+    await deleteLoan(id); // delete_loan is allowed to remove all of it
+    expect(loanRows()).toHaveLength(0);
+    expect(w.ledger.tables.loans).toHaveLength(0);
+  });
+
+  it('review 3 — creating a loan is all-or-nothing', async () => {
+    // The money-out insert fails → no loan is left behind.
+    const bad = await w.ledger.client.rpc('create_loan', {
+      p_name: 'Omar', p_due_date: null, p_note: null, p_amount: 0, p_occurred_at: at('2026-12-01'), p_account_id: ACC.Main,
+    });
+    expect(bad.error).toBeTruthy();
+    expect(w.ledger.tables.loans).toHaveLength(0);
+    // Linking a payment that another loan took in the meantime → no loan left.
+    const pay = w.add('expense', 500, 'food', '2026-12-02');
+    await lendFromPayment({ name: 'A', dueDate: null, note: null, txn: pay, today: now() });
+    const stale = { ...pay }; // the sheet still holds the unlinked copy
+    await refused(lendFromPayment({ name: 'B', dueDate: null, note: null, txn: stale, today: now() }));
+    expect(w.ledger.tables.loans.map((l) => l.name)).toEqual(['A']);
+  });
+
+  it('review 3 — a loan with no money-out row is hidden, never "Paid back"', async () => {
+    await lend('Real', 100, '2026-12-01');
+    w.ledger.tables.loans.push({ id: 'ghost', user_id: 'u1', name: 'Ghost', due_date: null, note: null, created_at: at('2026-12-01') });
+    const { open, closed, summary } = w.loans(now());
+    expect([...open, ...closed].map((v) => v.loan.name)).toEqual(['Real']);
+    expect(summary).toMatchObject({ openCount: 1, closedCount: 0, owed: 100 });
+    expect(view('ghost').broken).toBe(true);
+  });
+
+  it('review 4 — two quick taps on Save lend once', async () => {
+    const r = render(<LendSheet visible accounts={accounts()} locale="en" onClose={jest.fn()} onSaved={jest.fn()} />);
+    fireEvent.changeText(r.getByTestId('lend-name'), 'Omar');
+    fireEvent.changeText(r.getByTestId('lend-amount'), '500');
+    await act(async () => {
+      fireEvent.press(r.getByTestId('lend-save'));
+      fireEvent.press(r.getByTestId('lend-save'));
+    });
+    expect(w.ledger.tables.loans).toHaveLength(1);
+    expect(loanRows()).toHaveLength(1);
+  });
+
+  it('review 4 — two quick taps on Save repay once', async () => {
+    const l = await lend('Omar', 3000, '2026-12-01');
+    const r = render(<RepaySheet visible view={view(l.id)} accounts={accounts()} locale="en" onClose={jest.fn()} onSaved={jest.fn()} />);
+    fireEvent.changeText(r.getByTestId('repay-amount'), '100');
+    await act(async () => {
+      fireEvent.press(r.getByTestId('repay-save'));
+      fireEvent.press(r.getByTestId('repay-save'));
+    });
+    expect(loanRows().filter((t) => t.loan_role === 'repay')).toHaveLength(1);
+  });
+
+  it('review 4 — two quick taps on Forgive forgive once, with no error shown', async () => {
+    const l = await lend('Omar', 3000, '2026-12-01');
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    const r = render(<ForgiveSheet visible view={view(l.id)} locale="en" onClose={jest.fn()} onSaved={jest.fn()} />);
+    fireEvent.press(r.getByTestId('forgive-save'));
+    const confirm = alert.mock.calls[0][2]![1];
+    await act(async () => {
+      confirm.onPress?.();
+      confirm.onPress?.();
+    });
+    expect(loanRows().filter((t) => t.loan_role === 'forgive')).toHaveLength(1);
+    expect(r.queryByText(errorText('closed', 'en'))).toBeNull();
+    alert.mockRestore();
+  });
+
+  it('review 6 — a forgive offset must mirror the single forgiveness, once', async () => {
+    const l = await lend('Omar', 3000, '2026-12-01');
+    const offset = (amount: number, account: string = ACC.Main) =>
+      tx().insert({ type: 'income', amount, category_slug: 'loan_in', source: 'text', account_id: account, loan_id: l.id, loan_role: 'forgive_offset', occurred_at: at('2026-12-05') });
+    expect((await offset(100)).error?.message).toContain('loan_bad_offset'); // no forgiveness yet
+    await forgive(l.id, '2026-12-05');
+    expect((await offset(3000)).error?.message).toContain('loan_bad_offset'); // a second offset
+    expect(view(l.id).forgivenC).toBe(300000);
+    expect(bal().Main).toBe(7000); // unchanged by the refused rows
+  });
+
+  it('review 6 — a mismatched offset in the forgive statement is refused (amount, account)', async () => {
+    const l = await lend('Omar', 3000, '2026-12-01');
+    const base = { source: 'text', occurred_at: at('2026-12-05'), loan_id: l.id };
+    const pair = (offAmt: number, offAcc: string) =>
+      tx().insert([
+        { ...base, type: 'expense', amount: 3000, category_slug: 'other_expense', account_id: ACC.Main, loan_role: 'forgive' },
+        { ...base, type: 'income', amount: offAmt, category_slug: 'loan_in', account_id: offAcc, loan_role: 'forgive_offset' },
+      ]);
+    expect((await pair(2999, ACC.Main)).error?.message).toContain('loan_bad_offset');
+    expect((await pair(3000, ACC.CIB)).error?.message).toContain('loan_bad_offset');
+    expect(loanRows()).toHaveLength(1); // all-or-nothing
+  });
+
+  it('review 6 — the database refuses future dates and a repayment before the lend date', async () => {
+    const l = await lend('Omar', 3000, '2026-12-05');
+    const raw = (day: string) =>
+      tx().insert({ type: 'income', amount: 10, category_slug: 'loan_in', source: 'text', loan_id: l.id, loan_role: 'repay', occurred_at: at(day) });
+    expect((await raw('2026-12-10')).error?.message).toContain('loan_future_date');
+    expect((await raw('2026-12-02')).error?.message).toContain('loan_before_lend');
+    expect((await raw('2026-12-05')).error).toBeNull(); // the lend day itself is fine
+    const lendRaw = await w.ledger.client.rpc('create_loan', {
+      p_name: 'Later', p_due_date: null, p_note: null, p_amount: 5, p_occurred_at: at('2026-12-12'), p_account_id: null,
+    });
+    expect(lendRaw.error?.message).toContain('loan_future_date');
+  });
 });

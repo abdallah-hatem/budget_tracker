@@ -58,8 +58,9 @@ and **never counts as spending or income** (§9, §12).
   the loan.
 - **Deleting a loan** deletes the transactions it created (including any forgiveness spending)
   and returns linked payments to their original category (or Other if that category is gone).
-  A single repayment can be removed on the loan screen.
-
+  A single repayment can be removed on the loan screen while the loan hasn't been forgiven;
+  after forgiveness the repayments are fixed (removing one would reopen the loan with nothing
+  left to forgive). The money out and the forgiveness go only with the whole loan.
 ## Gold
 
 - **What a holding is:** a karat (24, 21 or 18; 21 is the default), a weight in grams (more than

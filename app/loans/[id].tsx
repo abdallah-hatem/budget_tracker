@@ -216,7 +216,8 @@ export default function LoanScreen() {
                 </AppText>
               </View>
               <Money amount={h.amount} tone={h.txn ? 'accent' : 'ink'} sign={h.txn ? 'always' : 'none'} size={15} />
-              {h.txn ? (
+              {/* A forgiven loan's repayments are fixed: removing one would reopen it with no way to forgive again. */}
+              {h.txn && !view.forgiveness ? (
                 <Pressable
                   testID={`loan-remove-${h.key}`}
                   onPress={() => confirmRemove(h.txn as Transaction)}

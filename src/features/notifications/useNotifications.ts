@@ -17,7 +17,11 @@ import { useRouter, useRootNavigationState } from 'expo-router';
 import { useSession } from '@/src/features/auth/SessionProvider';
 import { registerForPushNotificationsAsync } from './notifications';
 import { ensureIngestToken } from '@/src/features/ingest/api';
-import { updateTransaction, deleteTransaction } from '@/src/features/transactions/api';
+import {
+  updateTransaction,
+  deletePendingTransaction,
+  updatePendingTransaction,
+} from '@/src/features/transactions/api';
 import { useDataSync } from '@/src/features/sync/dataSync';
 import { categoryLabel } from '@/src/features/transactions/display';
 import { subscribeCategories, getCategoriesVersion } from '@/src/lib/categories';
@@ -96,32 +100,38 @@ export function useNotifications(): void {
   // idempotent, so replaying an entry that in fact already landed (e.g. the
   // write succeeded but the response never reached JS to record it) is
   // harmless.
-  const applyPendingAction = useCallback(async (entry: PendingAction) => {
+  //
+  // Reject and quick actions apply ONLY to a row that is still pending: a late
+  // action (queued while offline, drained after the user confirmed, edited or
+  // linked the row to a loan in the app) must never delete or re-file it. When
+  // nothing matched it resolves false and the entry is dropped from the queue
+  // (only a thrown error keeps it for a retry).
+  // Resolves true when something was actually applied.
+  const applyPendingAction = useCallback(async (entry: PendingAction): Promise<boolean> => {
     if (entry.action === 'confirm') {
       await updateTransaction(entry.txnId, { status: 'confirmed' });
-      return;
+      return true;
     }
     if (entry.action === 'reject') {
-      await deleteTransaction(entry.txnId);
-      return;
+      return deletePendingTransaction(entry.txnId);
     }
     if (entry.action === 'note') {
       await updateTransaction(
         entry.txnId,
         entry.note ? { note: entry.note, status: 'confirmed' } : { status: 'confirmed' },
       );
-      return;
+      return true;
     }
     if (entry.action.startsWith(QUICK_PREFIX)) {
-      await updateTransaction(entry.txnId, {
+      return updatePendingTransaction(entry.txnId, {
         category_slug: entry.categorySlug,
         type: entry.type,
         note: entry.note,
         status: 'confirmed',
       });
-      return;
     }
     // Unrecognized action — nothing to apply; don't retry it forever.
+    return false;
   }, []);
 
   // Drain the durable queue: attempt every entry, removing only the ones that
@@ -129,8 +139,7 @@ export function useNotifications(): void {
   const drainPendingActions = useCallback(async () => {
     let appliedAny = false;
     await drainActions(async (entry) => {
-      await applyPendingAction(entry);
-      appliedAny = true;
+      if (await applyPendingAction(entry)) appliedAny = true;
     });
     if (appliedAny) notifyTxnsChanged();
   }, [applyPendingAction, notifyTxnsChanged]);
