@@ -229,8 +229,12 @@ begin
 end;
 $$;
 
+-- Named to sort AFTER transactions_set_default_account (0004): BEFORE row
+-- triggers fire in name order, and the offset/account checks must see the
+-- account the default-account trigger fills in.
 drop trigger if exists transactions_loan_guard on public.transactions;
-create trigger transactions_loan_guard
+drop trigger if exists transactions_zz_loan_guard on public.transactions;
+create trigger transactions_zz_loan_guard
   before insert or update of loan_id, loan_role, amount, type, status, is_internal_transfer, occurred_at
   on public.transactions
   for each row execute function public.loan_transaction_guard();
@@ -249,8 +253,11 @@ language plpgsql
 set search_path = public
 as $$
 begin
+  -- pg_trigger_depth() > 1: a cascade (deleting the user, or the loan via its
+  -- FK) removes every row, so nothing is left to protect.
   if old.loan_id is null
      or auth.uid() is null
+     or pg_trigger_depth() > 1
      or coalesce(current_setting('app.deleting_loan', true), '') = 'on' then
     return old;
   end if;
