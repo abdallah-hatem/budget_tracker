@@ -26,8 +26,8 @@ mockup **B · Loan cards** (canvas: https://claude.ai/artifact/SJJvMudhhmpTf9hh1
      repayments on open loans);
    - Open / Closed filter with counts. A loan is **closed** when fully paid back or forgiven;
    - one card per loan: friend's name, a status tag, what's left "of" the amount lent, a bar of the
-     share paid back, "Lent <date> · from <account>" or "Lent <date> · due <date>", and a "Got
-     money back" button;
+     share paid back, "Lent <date> · from <account>" (the due date lives in the tag only), and a
+     "Got money back" button;
    - status tag: **Overdue · N days** (due date passed and money still owed), **Due <date>**
      (amber when due within 7 days), **No due date**, **Paid back**, **Forgiven**;
    - open loans ordered: overdue first (most overdue first), then by due date, then no due date by
@@ -60,3 +60,37 @@ mockup **B · Loan cards** (canvas: https://claude.ai/artifact/SJJvMudhhmpTf9hh1
 - Loan money in/out are real transactions linked to the loan, so balances stay correct with no
   change to the balance formula.
 - Migration number: **0027** (checked unused on every branch).
+
+## Decisions on the blind scenarios' spec gaps (2026-12-07, decided by the main session)
+
+Numbers refer to the SPEC GAP list in `2026-12-07-lent-money-scenarios.md`.
+
+1. Friend name is trimmed before the 1–40 check. Names are display text only; nothing groups by name.
+2. Card meta line is always "Lent <date> · from <account>"; the due date shows only in the tag.
+3. A due date before the lend date is refused. A lend date in the future is refused (today or earlier).
+4. Loan category: builder's call, but it is hidden from every picker (manual add, edit, budgets, SMS
+   rules, presets) and from the Transactions category filter.
+5. A repayment dated before the lend date is refused; so is one in the future.
+6. Link pickers show the last 60 days of confirmed transactions of the right type, excluding pending,
+   paired internal transfers, ones already linked to a loan, and "Don't count in totals" categories.
+7. A linked payment's amount, date and account come from the payment and can't be changed in the loan.
+8. Linking a past-month payment changes that month's totals. Intended. Alerts already sent stay sent.
+9. Forgiveness: builder's design, no balance change. It shows in Transactions as "Forgiven — <name>".
+10. Forgive picker: built-in and custom expense categories, minus "Don't count in totals" ones and ones
+    hidden everywhere. Default Other expense.
+11. Deleting a forgiven loan deletes its forgiveness spending too.
+12. Editing can clear the due date (back to "No due date").
+13. Loan-linked transactions (and forgiveness) are read-only in the Transactions edit sheet except the
+    note; it shows "Part of a loan — open loan". Changes go through the loan screen, where a single
+    repayment can be deleted (asks first). Amount/type/category/delete are not offered from Transactions.
+14. "Due soon" amber = due within the next 7 days, day 7 included. On the due day: "Due today" (amber).
+    Overdue starts the day after: "Overdue · 1 day" (singular), "Overdue · N days".
+15. Ties: then older lend date first, then created first. No-due-date loans: oldest lend first.
+16. A paid-back loan's close date = the entered date of the final repayment; forgiven = the forgive date.
+17. "Paid back" tile = all-time repayments across every loan (open and closed).
+18. Home's "Owed to you" row is current state, shown in every month view while anything is owed. With
+    "Hide amounts" on, the amount is masked and the overdue count still shows.
+19. Amounts follow §3's existing input rule (same as other amount fields); more than 2 decimals is refused.
+20. Account deleted: the line reads "from a deleted account".
+21. Forgiveness is an ordinary expense to budgets: it follows whatever cycle logic budget-check already
+    uses (no new rule).
