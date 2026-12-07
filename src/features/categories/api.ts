@@ -1,7 +1,7 @@
 import { supabase } from '../../lib/supabase';
 import type { Category, CategoryKind } from '../../types';
 
-const COLS = 'slug, name_en, name_ar, kind, icon, color, sort_order, user_id, exclude_from_totals';
+const COLS = 'slug, name_en, name_ar, kind, icon, color, sort_order, user_id, exclude_from_totals, count_gain';
 
 /** Custom categories owned by the signed-in user, in display order. */
 export async function listCustomCategories(): Promise<Category[]> {
@@ -24,6 +24,8 @@ export interface NewCustomCategory {
   color: string;
   /** "Don't count in totals" — money moved, not spent/earned. */
   exclude_from_totals?: boolean;
+  /** "Count profit as income" (default true) — for flagged categories. */
+  count_gain?: boolean;
 }
 
 // Custom categories sort after the built-ins (which are < 1000).
@@ -55,6 +57,7 @@ export async function createCustomCategory(input: NewCustomCategory): Promise<vo
     color: input.color,
     sort_order,
     exclude_from_totals: input.exclude_from_totals === true,
+    count_gain: input.count_gain !== false,
   });
   if (error) throw new Error(error.message);
 }
@@ -73,6 +76,7 @@ export async function updateCustomCategory(
   if (patch.icon !== undefined) row.icon = patch.icon;
   if (patch.color !== undefined) row.color = patch.color;
   if (patch.exclude_from_totals !== undefined) row.exclude_from_totals = patch.exclude_from_totals;
+  if (patch.count_gain !== undefined) row.count_gain = patch.count_gain;
   if (Object.keys(row).length === 0) return;
   const { error } = await supabase.from('categories').update(row).eq('slug', slug);
   if (error) throw new Error(error.message);

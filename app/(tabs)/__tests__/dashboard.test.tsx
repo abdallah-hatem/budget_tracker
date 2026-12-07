@@ -214,7 +214,7 @@ describe('Dashboard', () => {
     });
 
     it('shows the switch and the Not counted line (out · back · gain, still invested)', () => {
-      withNotCounted({ out: 100000, back: 120000, gain: 20000, invested: 5000 });
+      withNotCounted({ out: 100000, back: 120000, gain: 20000, invested: 5000, toPay: 0 });
       render(<Dashboard />);
       expect(screen.getByTestId('include-not-counted')).toBeTruthy();
       expect(screen.getByText('Include not-counted')).toBeTruthy();
@@ -227,7 +227,7 @@ describe('Dashboard', () => {
     });
 
     it('omits gain and still-invested when they are zero', () => {
-      withNotCounted({ out: 100000, back: 0, gain: 0, invested: 0 });
+      withNotCounted({ out: 100000, back: 0, gain: 0, invested: 0, toPay: 0 });
       render(<Dashboard />);
       expect(screen.getByTestId('not-counted-out')).toBeTruthy();
       expect(screen.queryByTestId('not-counted-back')).toBeNull();
@@ -236,7 +236,7 @@ describe('Dashboard', () => {
     });
 
     it('tapping the switch asks useMonthSummary for raw totals and persists the choice', async () => {
-      withNotCounted({ out: 100000, back: 0, gain: 0, invested: 0 });
+      withNotCounted({ out: 100000, back: 0, gain: 0, invested: 0, toPay: 0 });
       render(<Dashboard />);
       expect(mockSummary).toHaveBeenLastCalledWith(undefined, { includeNotCounted: false });
       fireEvent.press(screen.getByTestId('include-not-counted'));

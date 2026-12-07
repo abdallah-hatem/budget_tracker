@@ -30,8 +30,13 @@ const Dot = () => <Text style={{ fontSize: 12, color: INK3 }}>·</Text>;
 
 /**
  * Dashboard "Not counted" line: the month's money in "Don't count in totals"
- * categories — out, back, gain recognised this month (only when > 0) and what
- * is still invested (only when > 0). Rendered only when the month has such rows.
+ * categories — out, back, gain recognised this month (only when > 0), then
+ * the balances at the month's end, each on its own line and only when > 0:
+ * "still invested" (paid in, not back yet) and "still to pay" (received ahead
+ * of payments in a "Count profit as income: off" category, e.g. a gameya).
+ * A month mixing both kinds shows both lines; they are never netted, since
+ * money owed on one category and money tied up in another are separate facts.
+ * Rendered only when the month has such rows.
  */
 export function NotCountedCard({ value, locale }: { value: NotCounted; locale: Locale }) {
   const rtl = isRTL(locale);
@@ -64,6 +69,15 @@ export function NotCountedCard({ value, locale }: { value: NotCounted; locale: L
           amount={value.invested}
           sign="none"
           label={t('notCounted.invested', locale)}
+          rtl={rtl}
+        />
+      )}
+      {value.toPay > 0 && (
+        <Segment
+          testID="not-counted-to-pay"
+          amount={value.toPay}
+          sign="none"
+          label={t('notCounted.toPay', locale)}
           rtl={rtl}
         />
       )}

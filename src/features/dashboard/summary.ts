@@ -78,6 +78,12 @@ export interface NotCounted {
   gain: number;
   /** Still invested across flagged categories at the end of the month. */
   invested: number;
+  /**
+   * Still to pay at the end of the month: received ahead of payments in
+   * categories with "Count profit as income" off (e.g. a gameya payout).
+   * Kept apart from `invested`, never netted against it.
+   */
+  toPay: number;
 }
 
 export interface NotCountedOptions {
@@ -86,8 +92,10 @@ export interface NotCountedOptions {
   excluded?: ReadonlySet<string>;
   /** This month's synthetic gain rows (gainTransactions(history, month)). */
   gains?: Transaction[];
-  /** Still invested as of the month's end (investedAsOf(history, to)). */
+  /** Still invested as of the month's end (balancesAsOf(history, to).invested). */
   invested?: number;
+  /** Still to pay as of the month's end (balancesAsOf(history, to).toPay). */
+  toPay?: number;
 }
 
 const cents = (n: number): number => Math.round(n * 100);
@@ -128,5 +136,6 @@ export function notCountedTotals(
     back: backC / 100,
     gain: gainC / 100,
     invested: Math.max(0, opts.invested ?? 0),
+    toPay: Math.max(0, opts.toPay ?? 0),
   };
 }

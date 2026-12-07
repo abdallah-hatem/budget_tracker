@@ -3,7 +3,7 @@ import { useTransactions } from '../transactions/useTransactions';
 import { summarize, notCountedTotals, type NotCounted, type Summary } from './summary';
 import { useFlaggedHistory } from '../categories/useFlaggedHistory';
 import { useCategoriesVersion } from '../categories/useCategoriesVersion';
-import { gainTransactions, investedAsOf } from '../categories/gains';
+import { gainTransactions, balancesAsOf } from '../categories/gains';
 import { monthRange, addMonth, currentMonthKey, type MonthKey } from './monthRange';
 import { useMonthStart } from './MonthStartProvider';
 import { useHiddenCategories } from '../categories/HiddenCategoriesProvider';
@@ -87,12 +87,10 @@ export function useMonthSummary(
     [data, monthGains, hidden, categoriesVersion, includeNotCounted],
   );
   const notCounted = useMemo(
-    () =>
-      notCountedTotals(data, {
-        hidden,
-        gains: monthGains,
-        invested: investedAsOf(history.data, filter.to),
-      }),
+    () => {
+      const { invested, toPay } = balancesAsOf(history.data, filter.to);
+      return notCountedTotals(data, { hidden, gains: monthGains, invested, toPay });
+    },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [data, monthGains, hidden, history.data, filter.to, categoriesVersion],
   );

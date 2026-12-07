@@ -157,7 +157,7 @@ describe('gain lands in a different month than the payment', () => {
     expect(s.expense).toBe(0);
     expect(s.income).toBe(0);
     expect(notCountedTotals(inMonth(OCT), { gains, invested: investedAsOf(history, OCT.to) })).toEqual({
-      out: 100_000, back: 0, gain: 0, invested: 100_000,
+      out: 100_000, back: 0, gain: 0, invested: 100_000, toPay: 0,
     });
   });
 
@@ -170,7 +170,7 @@ describe('gain lands in a different month than the payment', () => {
     expect(s.incomeByCategory).toEqual([{ slug: INV, total: 20_000 }]);
     expect(s.expense).toBe(0);
     expect(notCountedTotals(inMonth(NOV), { gains, invested: investedAsOf(history, NOV.to) })).toEqual({
-      out: 0, back: 120_000, gain: 20_000, invested: 0,
+      out: 0, back: 120_000, gain: 20_000, invested: 0, toPay: 0,
     });
   });
 

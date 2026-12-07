@@ -31,6 +31,7 @@ export function CategoriesSection({ locale }: { locale: Locale }) {
   const [icon, setIcon] = useState<string>(DEFAULT_CATEGORY_ICON);
   const [color, setColor] = useState<string>(DEFAULT_CATEGORY_COLOR);
   const [excludeFromTotals, setExcludeFromTotals] = useState(false);
+  const [countGain, setCountGain] = useState(true);
   const [busy, setBusy] = useState(false);
 
   function openAdd() {
@@ -40,6 +41,7 @@ export function CategoriesSection({ locale }: { locale: Locale }) {
     setIcon(DEFAULT_CATEGORY_ICON);
     setColor(DEFAULT_CATEGORY_COLOR);
     setExcludeFromTotals(false);
+    setCountGain(true);
     setFormOpen(true);
   }
   function openEdit(c: Category) {
@@ -49,6 +51,8 @@ export function CategoriesSection({ locale }: { locale: Locale }) {
     setIcon(c.icon || DEFAULT_CATEGORY_ICON);
     setColor(c.color || DEFAULT_CATEGORY_COLOR);
     setExcludeFromTotals(c.exclude_from_totals === true);
+    // Absent (older cache / pre-migration) = on, as the column default.
+    setCountGain(c.count_gain !== false);
     setFormOpen(true);
   }
 
@@ -56,7 +60,13 @@ export function CategoriesSection({ locale }: { locale: Locale }) {
     if (!name.trim() || busy) return;
     setBusy(true);
     try {
-      const fields = { name, kind, icon, color, exclude_from_totals: excludeFromTotals };
+      // "Count profit as income" only applies to a flagged category; an
+      // unflagged one goes back to the default so re-flagging starts clean.
+      const fields = {
+        name, kind, icon, color,
+        exclude_from_totals: excludeFromTotals,
+        count_gain: excludeFromTotals ? countGain : true,
+      };
       if (editSlug) await updateCustomCategory(editSlug, fields);
       else await createCustomCategory(fields);
       await refresh();
@@ -145,6 +155,8 @@ export function CategoriesSection({ locale }: { locale: Locale }) {
             setColor={setColor}
             excludeFromTotals={excludeFromTotals}
             setExcludeFromTotals={setExcludeFromTotals}
+            countGain={countGain}
+            setCountGain={setCountGain}
             busy={busy}
             onCancel={() => setFormOpen(false)}
             onSave={save}
@@ -210,6 +222,7 @@ interface FormProps {
   icon: string; setIcon: (v: string) => void;
   color: string; setColor: (v: string) => void;
   excludeFromTotals: boolean; setExcludeFromTotals: (v: boolean) => void;
+  countGain: boolean; setCountGain: (v: boolean) => void;
   busy: boolean;
   onCancel: () => void;
   onSave: () => void;
@@ -272,25 +285,26 @@ function CategoryForm(p: FormProps) {
       </ScrollView>
 
       {/* Don't count in totals */}
-      <View style={{ flexDirection: rtl ? 'row-reverse' : 'row', alignItems: 'center', gap: 12 }}>
-        <View style={{ flex: 1, gap: 2 }}>
-          <AppText weight="semibold" className="text-ink" style={{ fontSize: 14, textAlign: align }}>
-            {t('cat.excludeFromTotals', locale)}
-          </AppText>
-          <AppText className="text-ink3" style={{ fontSize: 11, lineHeight: 16, textAlign: align }}>
-            {t('cat.excludeFromTotals.hint', locale)}
-          </AppText>
-        </View>
-        <Switch
-          testID="cat-exclude-from-totals"
-          accessibilityLabel={t('cat.excludeFromTotals', locale)}
-          value={p.excludeFromTotals}
-          onValueChange={p.setExcludeFromTotals}
-          trackColor={{ false: '#1C2322', true: 'rgba(43,217,142,0.5)' }}
-          thumbColor={p.excludeFromTotals ? ACCENT : '#6B7672'}
-          ios_backgroundColor="#1C2322"
+      <SwitchRow
+        testID="cat-exclude-from-totals"
+        label={t('cat.excludeFromTotals', locale)}
+        hint={t('cat.excludeFromTotals.hint', locale)}
+        value={p.excludeFromTotals}
+        onValueChange={p.setExcludeFromTotals}
+        rtl={rtl}
+      />
+
+      {/* Count profit as income — only meaningful for a flagged category */}
+      {p.excludeFromTotals ? (
+        <SwitchRow
+          testID="cat-count-gain"
+          label={t('cat.countGain', locale)}
+          hint={t('cat.countGain.hint', locale)}
+          value={p.countGain}
+          onValueChange={p.setCountGain}
+          rtl={rtl}
         />
-      </View>
+      ) : null}
 
       {/* Actions */}
       <View style={{ flexDirection: rtl ? 'row-reverse' : 'row', gap: 10 }}>
@@ -301,6 +315,38 @@ function CategoryForm(p: FormProps) {
           {p.busy ? <ActivityIndicator color="#06251A" /> : <AppText weight="semibold" style={{ fontSize: 14, color: '#06251A' }}>{t('save', locale)}</AppText>}
         </PressableScale>
       </View>
+    </View>
+  );
+}
+
+function SwitchRow({ testID, label, hint, value, onValueChange, rtl }: {
+  testID: string;
+  label: string;
+  hint: string;
+  value: boolean;
+  onValueChange: (v: boolean) => void;
+  rtl: boolean;
+}) {
+  const align = rtl ? 'right' : 'left';
+  return (
+    <View style={{ flexDirection: rtl ? 'row-reverse' : 'row', alignItems: 'center', gap: 12 }}>
+      <View style={{ flex: 1, gap: 2 }}>
+        <AppText weight="semibold" className="text-ink" style={{ fontSize: 14, textAlign: align }}>
+          {label}
+        </AppText>
+        <AppText className="text-ink3" style={{ fontSize: 11, lineHeight: 16, textAlign: align }}>
+          {hint}
+        </AppText>
+      </View>
+      <Switch
+        testID={testID}
+        accessibilityLabel={label}
+        value={value}
+        onValueChange={onValueChange}
+        trackColor={{ false: '#1C2322', true: 'rgba(43,217,142,0.5)' }}
+        thumbColor={value ? ACCENT : '#6B7672'}
+        ios_backgroundColor="#1C2322"
+      />
     </View>
   );
 }

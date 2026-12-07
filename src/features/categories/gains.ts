@@ -20,8 +20,15 @@
  *
  * Example: out 100k → invested 100k. back 120k → +20k gain. out 120k
  * (reinvest) → invested 120k, gain unchanged. back 130k → +10k more gain.
+ *
+ * "Count profit as income" OFF (`count_gain` false → the `noGain` set): the
+ * category NEVER recognises gain — nothing in it is ever income or spending.
+ * For a savings circle (gameya: pay 5k a month for 10 months, receive 45k in
+ * month 5) the payout is not profit, just money paid back early. Its balance
+ * is reported both ways instead: still invested = out − back when out is
+ * ahead, still to pay = back − out when back is ahead.
  */
-import { excludedFromTotalsSlugs } from '../../lib/categories';
+import { excludedFromTotalsSlugs, noGainSlugs } from '../../lib/categories';
 import type { Transaction } from '../../types';
 
 export interface GainRecognition {
@@ -29,6 +36,12 @@ export interface GainRecognition {
   gainsByTxnId: Map<string, number>;
   /** Flagged category slug → amount still invested after the last row. */
   investedBySlug: Map<string, number>;
+  /**
+   * Flagged category slug → amount received ahead of what was paid in, for
+   * categories with "Count profit as income" OFF only (e.g. a gameya payout
+   * received before all instalments are paid). Absent when nothing is owed.
+   */
+  toPayBySlug: Map<string, number>;
 }
 
 const toCents = (amount: number): number => Math.round(amount * 100);
@@ -46,10 +59,12 @@ function chronological(a: Transaction, b: Transaction): number {
 export function recognizeGains(
   txns: Transaction[],
   excluded: ReadonlySet<string> = excludedFromTotalsSlugs(),
+  noGain: ReadonlySet<string> = noGainSlugs(),
 ): GainRecognition {
   const gainsByTxnId = new Map<string, number>();
   const investedBySlug = new Map<string, number>();
-  if (excluded.size === 0) return { gainsByTxnId, investedBySlug };
+  const toPayBySlug = new Map<string, number>();
+  if (excluded.size === 0) return { gainsByTxnId, investedBySlug, toPayBySlug };
 
   const bySlug = new Map<string, Transaction[]>();
   for (const t of txns) {
@@ -61,6 +76,18 @@ export function recognizeGains(
   }
 
   for (const [slug, rows] of bySlug) {
+    if (noGain.has(slug)) {
+      // Order doesn't matter: no gain, only the balance at the end.
+      let outC = 0;
+      let backC = 0;
+      for (const t of rows) {
+        if (t.type === 'income') backC += toCents(t.amount);
+        else outC += toCents(t.amount);
+      }
+      investedBySlug.set(slug, Math.max(0, outC - backC) / 100);
+      if (backC > outC) toPayBySlug.set(slug, (backC - outC) / 100);
+      continue;
+    }
     rows.sort(chronological);
     let outC = 0;
     let backC = 0;
@@ -76,7 +103,7 @@ export function recognizeGains(
     }
     investedBySlug.set(slug, Math.max(0, outC - backC + recognisedC) / 100);
   }
-  return { gainsByTxnId, investedBySlug };
+  return { gainsByTxnId, investedBySlug, toPayBySlug };
 }
 
 export interface Period {
@@ -104,8 +131,9 @@ export function gainTransactions(
   history: Transaction[],
   period: Period = {},
   excluded: ReadonlySet<string> = excludedFromTotalsSlugs(),
+  noGain: ReadonlySet<string> = noGainSlugs(),
 ): Transaction[] {
-  const { gainsByTxnId } = recognizeGains(history, excluded);
+  const { gainsByTxnId } = recognizeGains(history, excluded, noGain);
   if (gainsByTxnId.size === 0) return [];
   const out: Transaction[] = [];
   for (const t of history) {
@@ -123,14 +151,39 @@ export function gainTransactions(
   return out;
 }
 
+export interface Balances {
+  /** Still invested (paid in, not yet back), summed per category. */
+  invested: number;
+  /** Still to pay (received ahead of payments, "Count profit as income" off). */
+  toPay: number;
+}
+
+/**
+ * Balances across flagged categories as of `before` (exclusive). Summed per
+ * category and never netted against each other: a gameya you owe on and an
+ * investment you are owed are two different facts.
+ */
+export function balancesAsOf(
+  history: Transaction[],
+  before?: string,
+  excluded: ReadonlySet<string> = excludedFromTotalsSlugs(),
+  noGain: ReadonlySet<string> = noGainSlugs(),
+): Balances {
+  const rows = before ? history.filter((t) => inPeriod(t.occurred_at, { to: before })) : history;
+  const r = recognizeGains(rows, excluded, noGain);
+  let investedC = 0;
+  let toPayC = 0;
+  for (const v of r.investedBySlug.values()) investedC += toCents(v);
+  for (const v of r.toPayBySlug.values()) toPayC += toCents(v);
+  return { invested: investedC / 100, toPay: toPayC / 100 };
+}
+
 /** Total still invested across flagged categories as of `before` (exclusive). */
 export function investedAsOf(
   history: Transaction[],
   before?: string,
   excluded: ReadonlySet<string> = excludedFromTotalsSlugs(),
+  noGain: ReadonlySet<string> = noGainSlugs(),
 ): number {
-  const rows = before ? history.filter((t) => inPeriod(t.occurred_at, { to: before })) : history;
-  let cents = 0;
-  for (const v of recognizeGains(rows, excluded).investedBySlug.values()) cents += toCents(v);
-  return cents / 100;
+  return balancesAsOf(history, before, excluded, noGain).invested;
 }

@@ -22,6 +22,12 @@ export interface Category {
    * totals, stats, budgets and the widget. Custom categories only.
    */
   exclude_from_totals?: boolean;
+  /**
+   * "Count profit as income" — only meaningful with `exclude_from_totals`.
+   * true/absent (default): money back above what was paid in counts as income.
+   * false: nothing in the category is ever income (e.g. a savings circle).
+   */
+  count_gain?: boolean;
 }
 
 export interface Transaction {

@@ -99,7 +99,7 @@ describe('useMonthSummary', () => {
       expect(result.current.summary.expense).toBe(250);
       expect(result.current.summary.expenseByCategory).toEqual([{ slug: 'food', total: 250 }]);
       await waitFor(() =>
-        expect(result.current.notCounted).toEqual({ out: 100000, back: 0, gain: 0, invested: 100000 }),
+        expect(result.current.notCounted).toEqual({ out: 100000, back: 0, gain: 0, invested: 100000, toPay: 0 }),
       );
     } finally {
       clearCustomCategories();
@@ -136,7 +136,7 @@ describe('useMonthSummary', () => {
         { slug: 'c_invest', total: 20000 },
         { slug: 'salary', total: 1000 },
       ]);
-      expect(result.current.notCounted).toEqual({ out: 0, back: 120000, gain: 20000, invested: 0 });
+      expect(result.current.notCounted).toEqual({ out: 0, back: 120000, gain: 20000, invested: 0, toPay: 0 });
       // The list data is the month's real rows only — no synthetic gain row.
       expect(result.current.transactions.map((t) => t.id)).toEqual(['jun-back', 'food', 'sal']);
     });

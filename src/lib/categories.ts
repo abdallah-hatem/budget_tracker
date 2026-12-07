@@ -43,6 +43,9 @@ let bySlug: Record<string, Category> = indexBySlug(CATEGORIES);
 // Slugs of custom categories flagged "Don't count in totals". Rebuilt whenever
 // the registry changes so the per-transaction check below is a Set lookup.
 let excludedSlugs: ReadonlySet<string> = new Set();
+// Subset of those with "Count profit as income" turned OFF (count_gain false):
+// no gain is ever recognised for them (see src/features/categories/gains.ts).
+let noGainSet: ReadonlySet<string> = new Set();
 
 // The registry is a mutable module-level store read during render by slug-based
 // lookups. Because the user's custom categories load asynchronously, components
@@ -73,12 +76,23 @@ export function setCustomCategories(list: Category[]): void {
   customCategories = list;
   bySlug = indexBySlug([...CATEGORIES, ...list]);
   excludedSlugs = new Set(list.filter((c) => c.exclude_from_totals === true).map((c) => c.slug));
+  noGainSet = new Set(
+    list.filter((c) => c.exclude_from_totals === true && c.count_gain === false).map((c) => c.slug),
+  );
   emitChange();
 }
 
 /** Slugs of the registered custom categories flagged "Don't count in totals". */
 export function excludedFromTotalsSlugs(): ReadonlySet<string> {
   return excludedSlugs;
+}
+
+/**
+ * Slugs of flagged categories with "Count profit as income" OFF. Absent
+ * `count_gain` (older cache, pre-migration DB) means ON, as the column default.
+ */
+export function noGainSlugs(): ReadonlySet<string> {
+  return noGainSet;
 }
 
 /**

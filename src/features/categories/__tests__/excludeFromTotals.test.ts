@@ -153,7 +153,7 @@ describe('Include not-counted switch (raw totals)', () => {
 
 describe('notCountedTotals', () => {
   it('reports the month out (expenses) and back (income) for flagged categories', () => {
-    expect(notCountedTotals(TXNS)).toEqual({ out: 100_000, back: 120_000, gain: 0, invested: 0 });
+    expect(notCountedTotals(TXNS)).toEqual({ out: 100_000, back: 120_000, gain: 0, invested: 0, toPay: 0 });
   });
 
   it('carries the month gain and what is still invested', () => {
@@ -163,6 +163,7 @@ describe('notCountedTotals', () => {
       back: 120_000,
       gain: 20_000,
       invested: 5_000,
+      toPay: 0,
     });
   });
 
@@ -187,6 +188,7 @@ describe('notCountedTotals', () => {
       back: 0,
       gain: 0,
       invested: 0,
+      toPay: 0,
     });
   });
 });
