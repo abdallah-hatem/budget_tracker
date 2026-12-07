@@ -9,7 +9,7 @@
  * Home composition (testing/world.ts).
  */
 import React, { useState } from 'react';
-import { Dimensions, Text } from 'react-native';
+import { Dimensions, Modal, Text } from 'react-native';
 import { act, fireEvent, render, waitFor, within } from '@testing-library/react-native';
 import type { FakeLedger } from '../testing/fakeLedger';
 
@@ -39,7 +39,7 @@ import PendingScreen from '../../../../app/(tabs)/pending';
 import { PendingProvider, usePendingContext } from '../../transactions/PendingProvider';
 import { DataSyncProvider } from '../../sync/dataSync';
 import { EditLoanSheet, ForgiveSheet, LendSheet, PICK_PAGE, RepaySheet, SHEET_TOP_GAP } from '../LoanSheets';
-import { lendMoney } from '../api';
+import { lendMoney, repayFromPayment } from '../api';
 import { makeWorld, at, dayDate, DEC, type World } from '../testing/world';
 import { clearLoanNames } from '../loanNames';
 import type { Transaction } from '../../../types';
@@ -225,6 +225,78 @@ describe('Pending → "Add to loans"', () => {
     expect(r.getByTestId('pending-count')).toHaveTextContent('2');
     expect(r.getByTestId(`pending-loan-${e.id}`)).toBeTruthy();
     expect(r.getByTestId(`pending-loan-${i.id}`)).toBeTruthy();
+  });
+
+  it('the income flow keeps ONE Modal mounted from chooser to Got money back to saved', async () => {
+    const loan = await lend('Omar', 3000, '2026-12-01');
+    const p = w.add('income', 1000, 'transfer_in', '2026-12-05', 'CIB', { status: 'pending', raw_text: 'x' });
+    const r = renderPending();
+    // Presented modals (the screen's own edit Modal sits mounted with visible=false).
+    const modals = () => r.UNSAFE_queryAllByType(Modal).filter((n) => n.type === Modal && n.props.visible !== false);
+    fireEvent.press(await r.findByTestId(`pending-loan-${p.id}`));
+    await r.findByTestId(`pending-loan-choose-${loan.id}`);
+    expect(modals()).toHaveLength(1);
+    const first = modals()[0];
+    fireEvent.press(r.getByTestId(`pending-loan-choose-${loan.id}`));
+    await r.findByTestId('repay-sheet');
+    // Same Modal, never closed and reopened: only its content switched.
+    expect(modals()).toHaveLength(1);
+    expect(modals()[0]).toBe(first);
+    expect(first.props.visible).toBe(true);
+    await act(async () => {
+      fireEvent.press(r.getByTestId('repay-save'));
+    });
+    await waitFor(() => expect(modals()).toHaveLength(0));
+    expect(row(p.id)).toMatchObject({ status: 'confirmed', loan_id: loan.id });
+  });
+
+  it('the chooser disables loans the item can\'t fit, with the reason; none fit → it says so', async () => {
+    const omar = await lend('Omar', 3000, '2026-12-01');
+    const sara = await lend('Sara', 500, '2026-12-02');
+    const late = await lend('Late', 5000, '2026-12-06');
+    const p = w.add('income', 1000, 'transfer_in', '2026-12-05', 'CIB', { status: 'pending' });
+    const r = renderPending();
+    fireEvent.press(await r.findByTestId(`pending-loan-${p.id}`));
+    await r.findByTestId(`pending-loan-choose-${omar.id}`);
+    expect(r.queryByTestId(`pending-loan-misfit-${omar.id}`)).toBeNull();
+    expect(r.getByTestId(`pending-loan-misfit-${sara.id}`)).toHaveTextContent('More than owed');
+    expect(r.getByTestId(`pending-loan-misfit-${late.id}`)).toHaveTextContent('Dated before the loan');
+    expect(r.getByTestId(`pending-loan-choose-${sara.id}`)).toBeDisabled();
+    expect(r.queryByTestId('pending-loan-nofit')).toBeNull();
+    fireEvent.press(r.getByTestId(`pending-loan-choose-${sara.id}`));
+    expect(r.queryByTestId('repay-sheet')).toBeNull();
+    expect(r.getByTestId('pending-loan-chooser')).toBeTruthy();
+
+    // Pay Omar off elsewhere → no loan fits; the chooser says so.
+    await w.ledger.client.rpc('delete_loan', { p_loan_id: omar.id });
+    fireEvent.press(r.getByTestId('pending-loan-chooser-close'));
+    await waitFor(() => expect(r.queryByTestId('pending-loan-chooser')).toBeNull());
+    fireEvent.press(r.getByTestId(`pending-loan-${p.id}`));
+    expect(await r.findByTestId('pending-loan-nofit')).toHaveTextContent(/doesn't fit any open loan/);
+    expect(r.getByTestId(`pending-loan-choose-${late.id}`)).toBeDisabled();
+    expect(row(p.id).status).toBe('pending');
+  });
+
+  it('a stale copy of the item (edited or confirmed since it was picked) is not linked', async () => {
+    const l = await lend('Omar', 3000, '2026-12-01');
+    const p = w.add('income', 1000, 'transfer_in', '2026-12-05', 'CIB', { status: 'pending', raw_text: 'x' });
+    const stale = { ...p };
+    // Re-categorised elsewhere after the sheet loaded it:
+    await w.ledger.client.from('transactions').update({ category_slug: 'salary' }).eq('id', p.id);
+    let err: unknown = null;
+    await repayFromPayment({ loanId: l.id, txn: stale, today: now() }).catch((e) => (err = e));
+    expect(err).toEqual(expect.objectContaining({ code: 'linkNotAllowed' }));
+    expect(row(p.id)).toMatchObject({ loan_id: null, category_slug: 'salary', status: 'pending', loan_original_category: null });
+    // Confirmed elsewhere after it was picked (the copy still says pending):
+    const stale2 = { ...row(p.id) };
+    await w.ledger.client.from('transactions').update({ status: 'confirmed' }).eq('id', p.id);
+    err = null;
+    await repayFromPayment({ loanId: l.id, txn: stale2, today: now() }).catch((e) => (err = e));
+    expect(err).toEqual(expect.objectContaining({ code: 'linkNotAllowed' }));
+    expect(row(p.id).loan_id).toBeNull();
+    // A fresh copy links fine.
+    await repayFromPayment({ loanId: l.id, txn: { ...row(p.id) }, today: now() });
+    expect(row(p.id)).toMatchObject({ loan_id: l.id, loan_original_category: 'salary' });
   });
 
   it('items the pick list would refuse (older than 60 days) get no "Add to loans"', async () => {

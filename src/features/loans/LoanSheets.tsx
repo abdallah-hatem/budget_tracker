@@ -664,11 +664,45 @@ export function RepaySheet({
   /** An income already chosen (Pending → "Add to loans"); shown locked. */
   initialPick?: Transaction | null;
 }) {
+  return (
+    <SheetFrame visible={visible} onClose={onClose} title={repayTitle(view, locale)} testID="repay-sheet">
+      <RepayForm active={visible} view={view} accounts={accounts} locale={locale} onSaved={onSaved} initialPick={initialPick} />
+    </SheetFrame>
+  );
+}
+
+/** "Got money back · <friend>" — the Got money back sheet's title. */
+export function repayTitle(view: LoanView | null, locale: Locale): string {
+  return view ? `${t('loans.gotMoneyBack', locale)} · ${view.loan.name}` : t('loans.gotMoneyBack', locale);
+}
+
+/**
+ * The Got money back form WITHOUT a frame, so a caller that already shows a
+ * sheet (Pending → "Add to loans") can switch its content to this form inside
+ * the same Modal instead of stacking a second one (iOS won't present a Modal
+ * while another is still dismissing). `active` going true resets the form.
+ */
+export function RepayForm({
+  active,
+  view,
+  accounts,
+  locale,
+  onSaved,
+  initialPick = null,
+}: {
+  active: boolean;
+  view: LoanView | null;
+  accounts: AccountBalance[];
+  locale: Locale;
+  onSaved: () => void;
+  initialPick?: Transaction | null;
+}) {
+  const visible = active;
   const [amount, setAmount] = useState('');
   const [when, setWhen] = useState(() => new Date());
-  const [accountId, setAccountId] = useState<string | null>(null);
+  const [accountId, setAccountId] = useState<string | null>(() => defaultAccountId(accounts));
   const [picking, setPicking] = useState(false);
-  const [picked, setPicked] = useState<Transaction | null>(null);
+  const [picked, setPicked] = useState<Transaction | null>(initialPick);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const candidates = usePickList('income', visible && picking);
@@ -720,9 +754,8 @@ export function RepaySheet({
   }
 
   const today = new Date();
-  const title = view ? `${t('loans.gotMoneyBack', locale)} · ${view.loan.name}` : t('loans.gotMoneyBack', locale);
   return (
-    <SheetFrame visible={visible} onClose={onClose} title={title} testID="repay-sheet">
+    <>
       {view ? (
         <AppText className="text-ink2" style={{ fontSize: 13 }}>
           {`${t('loans.stillOwed', locale)}: ${formatMoney(fromCents(view.owedC), { sign: 'none' })}`}
@@ -768,7 +801,7 @@ export function RepaySheet({
       )}
       <ErrorLine text={error} />
       <SaveButton testID="repay-save" label={t('loans.save', locale)} onPress={save} busy={busy} />
-    </SheetFrame>
+    </>
   );
 }
 

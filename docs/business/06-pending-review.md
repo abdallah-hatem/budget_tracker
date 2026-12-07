@@ -17,8 +17,9 @@ Every SMS item starts as **pending** (§5). Pending items don't count anywhere u
     days, not a paired transfer, not a "Don't count in totals" category):
     - an **expense** opens Lend money with the item already picked, for a new loan;
     - an **income** first asks which open loan it is money back for (friend's name and what is
-      left), then opens Got money back with the item already picked. With no open loans it says
-      so and offers nothing else.
+      left), then opens Got money back with the item already picked. Loans it can't fit are shown
+      greyed out with the reason ("More than owed", "Dated before the loan"); with no open loans,
+      or none it fits, it says so.
     - **Saving confirms the item** in the same step, exactly as Confirm does: it becomes
       confirmed, its original message text is cleared (§12 rule 13), and it leaves this list and
       the badge. **Closing** at any step leaves it pending and untouched.

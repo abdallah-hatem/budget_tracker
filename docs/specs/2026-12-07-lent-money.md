@@ -133,7 +133,12 @@ Decisions (owner, 2026-12-08 — these replace decision 6's "excluding pending")
    - an expense opens Lend with that item already picked, for a new loan;
    - an income opens a short chooser of open loans (friend's name + what's left), then Got money
      back with the item already picked;
-   - no open loans: it says so and offers nothing else.
+   - no open loans: it says so and offers nothing else;
+   - loans the item can't fit (more than is owed, dated before the lend) are shown disabled with
+     the reason; if none fit, it says so. The chooser and the form share ONE sheet (iOS won't
+     present a second Modal while the first is dismissing);
+   - a stale copy (the item re-categorised or confirmed since it was picked) is refused, never
+     linked with old values.
    Cancelling at any step leaves the item pending and untouched (nothing is written before Save).
 4. **Database: migration 0028** (`0028_loans_link_pending.sql`; 0027 is live and untouched).
    `create_loan` may link a pending expense, confirming it and clearing `raw_text` in the same

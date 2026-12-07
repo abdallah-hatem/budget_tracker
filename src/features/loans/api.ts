@@ -207,6 +207,11 @@ async function linkPayment(
     .eq('id', txn.id)
     .is('loan_id', null)
     .in('status', LINKABLE_STATUSES)
+    // Only while the row is still what the user picked: loan_original_category
+    // comes from this copy, so a row edited (re-categorised, confirmed) since
+    // the list loaded must not be linked with stale values — 0 rows → refused.
+    .eq('category_slug', txn.category_slug)
+    .eq('status', txn.status)
     .select('id');
   if (error) throw toLoanError(error.message);
   if (!data || data.length === 0) throw new LoanRuleError('linkNotAllowed');
