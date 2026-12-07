@@ -1,0 +1,73 @@
+# Adopt baseline 2026-12-07 at 5062056 — tsc output then jest suite lines + summary (console noise trimmed)
+TSC_EXIT=0
+PASS src/features/categories/__tests__/gains.test.ts
+PASS src/features/categories/__tests__/excludeFromTotals.test.ts
+PASS src/features/notifications/__tests__/useNotifications.test.tsx
+PASS src/features/categories/__tests__/countGain.test.tsx
+PASS src/ui/__tests__/FloatingTabBar.test.tsx (12.509 s)
+PASS app/(tabs)/__tests__/pending.test.tsx (16.628 s)
+PASS src/hooks/__tests__/useSpeechRecognition.test.ts
+PASS app/(tabs)/__tests__/dashboard.test.tsx (16.883 s)
+PASS src/features/transactions/__tests__/api.test.ts
+PASS app/__tests__/budgets.test.tsx (13.354 s)
+PASS src/features/dashboard/summary.test.ts
+PASS src/features/transactions/EditTransactionSheet.test.tsx (17.026 s)
+PASS src/features/dashboard/useMonthSummary.test.tsx
+PASS src/features/accounts/__tests__/api.test.ts
+PASS src/lib/__tests__/money.test.ts
+PASS src/features/stats/__tests__/statsRanges.test.ts
+PASS src/features/budgets/__tests__/useBudgets.test.tsx
+PASS src/features/budgets/__tests__/cycles.test.ts
+PASS app/(tabs)/__tests__/settings.test.tsx (15.423 s)
+PASS src/features/budgets/__tests__/BudgetSummaryCard.test.tsx
+PASS src/features/notifications/__tests__/pendingActions.test.ts
+PASS src/features/widget/__tests__/snapshot.test.ts
+PASS src/features/stats/__tests__/statsCompute.test.ts
+PASS src/features/categories/__tests__/hiddenCategories.test.ts
+PASS src/features/auth/__tests__/SessionProvider.test.tsx
+PASS src/features/budgets/__tests__/api.test.ts
+PASS src/features/budgets/__tests__/progress.test.ts
+PASS src/lib/__tests__/categoriesRegistry.test.ts
+PASS src/features/ingest/__tests__/api.test.ts
+PASS src/features/dashboard/monthRange.test.ts
+PASS src/features/capture/__tests__/categorizeClient.test.ts
+PASS src/features/capture/__tests__/CaptureProvider.test.tsx (17.98 s)
+PASS src/features/transactions/usePending.test.tsx
+PASS src/features/transactions/useTransactions.test.tsx
+PASS src/features/capture/__tests__/confirmReducer.test.ts
+PASS src/lib/__tests__/categories.test.ts
+PASS src/features/capture/__tests__/toTransactionRow.test.ts
+PASS src/features/transactions/ManualEntrySheet.test.tsx
+PASS src/features/capture/__tests__/ConfirmSheet.test.tsx
+PASS src/lib/__tests__/i18n.test.ts
+PASS src/features/notifications/__tests__/quickActions.test.ts
+PASS src/lib/__tests__/seedParity.test.ts
+PASS src/features/privacy/__tests__/amountVisibility.test.ts
+PASS app/__tests__/captureDeepLink.test.tsx
+PASS src/lib/__tests__/numberInput.test.ts
+PASS src/features/sync/__tests__/dataSync.test.tsx
+PASS src/hooks/__tests__/useSpeechRecognition.unavailable.test.ts
+PASS src/features/appConfig/__tests__/version.test.ts
+PASS app/(tabs)/__tests__/transactions.test.tsx
+PASS src/features/auth/__tests__/redirectTarget.test.ts
+PASS src/features/dashboard/__tests__/monthStartSync.test.ts
+PASS src/features/dashboard/__tests__/includeNotCounted.test.ts
+PASS src/features/gold/value.test.ts
+PASS src/ui/__tests__/MonthPicker.test.tsx
+PASS src/lib/__tests__/edgeConfig.test.ts
+PASS src/features/budgets/__tests__/showOnHome.test.ts
+PASS src/features/budgets/__tests__/cycleStatus.test.ts
+PASS src/lib/__tests__/day.test.ts
+PASS src/features/rules/__tests__/SmsRulesSection.test.tsx
+PASS src/features/accounts/balances.test.ts
+PASS src/features/transactions/display.test.ts
+PASS src/ui/__tests__/CollapsibleCard.test.tsx
+PASS src/features/budgets/__tests__/BudgetCycleRail.test.tsx
+PASS __tests__/smoke.test.tsx
+PASS src/features/categories/__tests__/CategoriesSection.test.tsx
+Test Suites: 65 passed, 65 total
+Tests:       467 passed, 467 total
+Snapshots:   0 total
+Time:        20.407 s
+Ran all test suites.
+JEST_EXIT=0
